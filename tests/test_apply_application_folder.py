@@ -15,7 +15,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 APPLY = REPO / ".claude" / "commands" / "apply.md"
 GITIGNORE = REPO / ".gitignore"
-HEADING = "### 5f. Copy the final PDFs to the application folder"
+HEADING = "### 5f. Copy the final PDFs and sources to the application folder"
 
 
 def section(heading):
@@ -47,6 +47,12 @@ class Step5fCopiesThePdfs(unittest.TestCase):
     def test_sources_stay_put_and_copies_overwrite_on_redraft(self):
         self.assertRegex(self.step, r"(?i)copy, not move")
         self.assertRegex(self.step, r"(?i)overwrite")
+
+    def test_all_four_files_are_copied_and_none_may_be_skipped(self):
+        self.assertIn("<CV_EXT>", self.step)
+        self.assertIn("<COVER_EXT>", self.step)
+        self.assertRegex(self.step, r"(?i)all four")
+        self.assertRegex(self.step, r"(?i)do not skip")
 
     def test_files_created_lists_the_folder(self):
         files = section("### Files Created")
