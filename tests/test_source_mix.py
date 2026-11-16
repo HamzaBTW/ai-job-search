@@ -160,6 +160,73 @@ class Assess(unittest.TestCase):
         self.assertTrue(any("mid" in k for k in shown))
 
 
+class LinkHosts(unittest.TestCase):
+    def kind(self, portal, url):
+        j = job(portal, "a", url=url)
+        return source_mix.link_kind(j, source_mix.source_of(j))
+
+    def test_aggregator_hosts_are_flagged_for_any_source(self):
+        for url in (
+            "https://en-ae.whatjobs.com/pub_api__cpl__94416737__7102?utm_campaign=p",
+            "https://www.naukri.com/job-listings-software-engineer-dicetek-united-a",
+            "https://ae.jooble.org/desc/123",
+            "https://www.adzuna.ae/details/1",
+        ):
+            self.assertEqual(self.kind("freehire-search", url), "aggregator", url)
+
+    def test_employer_and_ats_links_are_not_flagged(self):
+        for url in ("https://jobs.lever.co/acme/1", "https://jobs.smartrecruiters.com/Acme/1",
+                    "https://careers.example.com/backend"):
+            self.assertIsNone(self.kind("freehire-search", url), url)
+
+    def test_linkedin_and_indeed_links_must_stay_on_their_own_site(self):
+        self.assertIsNone(self.kind("linkedin-search", "https://ae.linkedin.com/jobs/view/1"))
+        self.assertIsNone(self.kind("indeed", "https://to.indeed.com/aa1"))
+        self.assertEqual(self.kind("linkedin-search", "https://jobs.example.com/1"), "unexpected")
+        self.assertEqual(self.kind("indeed", "https://jobs.example.com/1"), "unexpected")
+
+    def test_lookalike_domain_is_not_the_home_site(self):
+        self.assertEqual(self.kind("linkedin-search", "https://notlinkedin.com/jobs/1"), "unexpected")
+
+    def test_assess_reports_the_link_notice_with_the_host(self):
+        pool = [job("freehire-search", "a", url="https://en-ae.whatjobs.com/pub_api__cpl__1"),
+                job("freehire-search", "b", url="https://jobs.lever.co/acme/2")]
+        out = source_mix.assess(pool, {s: 5 for s in source_mix.SOURCES})
+        self.assertEqual([r["host"] for r in out["link_notices"]], ["en-ae.whatjobs.com"])
+        self.assertEqual(out["link_notices"][0]["kind"], "aggregator")
+        self.assertEqual(out["link_notices"][0]["source"], "freehire")
+        self.assertIn("en-ae.whatjobs.com", out["link_notice"])
+        self.assertIn("1 posting(s)", out["link_notice"])
+
+    def test_no_notice_when_every_link_is_clean(self):
+        out = source_mix.assess([job("freehire-search", "a", url="https://jobs.lever.co/acme/1")], EQUAL)
+        self.assertEqual(out["link_notices"], [])
+        self.assertIsNone(out["link_notice"])
+
+    def test_held_back_postings_are_not_reported(self):
+        pool = [job("freehire-search", f"w{i}", url=f"https://en-ae.whatjobs.com/x{i}") for i in range(4)]
+        out = source_mix.assess(pool, {**EQUAL, "freehire": 1})
+        self.assertEqual(len(out["link_notices"]), 1)
+
+
+class PipelineWarnings(unittest.TestCase):
+    def test_a_whole_source_without_descriptions_is_a_pipeline_warning(self):
+        pool = [job("linkedin-search", f"l{i}", description_words=0) for i in range(3)]
+        out = source_mix.assess(pool, {s: 5 for s in source_mix.SOURCES})
+        self.assertEqual(len(out["pipeline_warnings"]), 1)
+        self.assertIn("all 3 linkedin postings lack a description", out["pipeline_warnings"][0])
+        self.assertIn("detail-fetch", out["pipeline_warnings"][0])
+
+    def test_two_bare_postings_are_not_enough_to_blame_the_pipeline(self):
+        pool = [job("linkedin-search", f"l{i}", description_words=0) for i in range(2)]
+        self.assertEqual(source_mix.assess(pool, EQUAL)["pipeline_warnings"], [])
+
+    def test_a_mix_of_bare_and_full_postings_is_fine(self):
+        pool = [job("linkedin-search", "a", description_words=0), job("linkedin-search", "b"),
+                job("linkedin-search", "c")]
+        self.assertEqual(source_mix.assess(pool, {s: 5 for s in source_mix.SOURCES})["pipeline_warnings"], [])
+
+
 class StoreAndDrop(unittest.TestCase):
     def _entry(self, **over):
         base = {
@@ -226,6 +293,8 @@ class Wiring(unittest.TestCase):
             "scrape_state.py drop --keys", "#### 1e. Employer careers pages",
             "tools/robots_check.py", "skipped (robots)", "keep filling that source",
             "--slots linkedin=5,freehire=5,indeed=5,careers=5",
+            "Refill (required question)", "you **must** ask before you present the results",
+            "must keep its URL column", "`aggregator link:`", "`pipeline_warnings`",
         ):
             self.assertIn(needle, text, needle)
 

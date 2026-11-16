@@ -6,7 +6,9 @@ Left alone the biggest portal fills the report, so this tool gives each source
 a share ("slots"), reports how many postings each source found, and lists the
 postings that lack a detail the reader needs to decide. A posting tagged with
 any other source (for example a portal added with /add-portal) is not capped,
-but is listed with its tag and the route it came through.
+but is listed with its tag and the route it came through. A posting found
+through a tracked source whose apply link goes to a job aggregator (or, for
+LinkedIn and Indeed, to a different site) is listed in `link_notices`.
 
     python tools/source_mix.py assess --results pool.json [--slots a=5,b=5]
                                       [--closed key1,key2] [--redistribute]
@@ -29,12 +31,24 @@ import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from job_key import make_key
 
 SOURCES = ("linkedin", "freehire", "indeed", "careers")
 DETAILS = ("company", "location", "description", "apply_link")
 MIN_DESCRIPTION_WORDS = 30
+# Job aggregators and tracking redirectors. A posting that links here did not
+# come from the employer's own site, even when a known source found it (live:
+# 13 of 20 freehire results linked to whatjobs.com or naukri.com). Matched as a
+# substring of the link's host, so country domains (adzuna.ae, jooble.org) count.
+AGGREGATOR_HOSTS = (
+    "whatjobs.", "naukri.", "naukrigulf.", "jooble.", "adzuna.", "talent.com",
+    "jobrapido.", "ziprecruiter.", "careerjet.", "learn4good.", "jobisjob.",
+    "trovit.", "recruit.net", "jobleads.", "neuvoo.", "bayt.com", "gulftalent.",
+)
+# The site a source's own links should point at; others are not checked.
+HOME_DOMAINS = {"linkedin": "linkedin.com", "indeed": "indeed.com"}
 QUERIES = Path(__file__).resolve().parent.parent / ".claude" / "skills" / "job-scraper" / "search-queries.md"
 HEADING = "## Source slots"
 
@@ -82,6 +96,27 @@ def missing_details(job: dict, judge_description: bool = True) -> list[str]:
 def completeness(job: dict) -> int:
     """How many of the four details are present, 0 to 4."""
     return len(DETAILS) - len(missing_details(job))
+
+
+def link_host(job: dict) -> str:
+    try:
+        return (urlsplit(_text(job.get("url"))).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def link_kind(job: dict, source: str | None) -> str | None:
+    """'aggregator' when the link goes to a job aggregator, 'unexpected' when a
+    LinkedIn or Indeed posting links somewhere else, otherwise None."""
+    host = link_host(job)
+    if not host:
+        return None
+    if any(a in host for a in AGGREGATOR_HOSTS):
+        return "aggregator"
+    home = HOME_DOMAINS.get(source or "")
+    if home and not (host == home or host.endswith("." + home)):
+        return "unexpected"
+    return None
 
 
 def parse_pairs(text: str) -> dict[str, int]:
@@ -200,6 +235,35 @@ def assess(jobs: list, slots: dict[str, int], closed: set[str] = frozenset(), re
             f"({', '.join(SOURCES)}). They are shown without a share."
         )
 
+    link_notices = []
+    for _, key, job in shown:
+        source = source_of(job)
+        kind = link_kind(job, source)
+        if kind:
+            link_notices.append({
+                "key": key, "title": job.get("title"), "company": job.get("company"),
+                "source": source or "other", "host": link_host(job), "kind": kind,
+            })
+    link_notice = None
+    if link_notices:
+        hosts = sorted({row["host"] for row in link_notices})
+        link_notice = (
+            f"{len(link_notices)} posting(s) were found through a tracked source but their apply link "
+            f"goes to another site ({', '.join(hosts)}), not the employer or the source's own site. "
+            "Open one before relying on it: aggregator links can redirect or show a different job."
+        )
+
+    # Every posting of a source lacking a description usually means the detail
+    # step failed, not that every posting is bare. Say so before anything is closed.
+    pipeline_warnings = []
+    for name in SOURCES:
+        rows = by_source[name]
+        if len(rows) >= 3 and all("description" in missing_details(job) for _, _, job in rows):
+            pipeline_warnings.append(
+                f"all {len(rows)} {name} postings lack a description; check the detail-fetch step "
+                "before treating them as incomplete or closing any of them."
+            )
+
     incomplete = [
         {
             "key": key,
@@ -219,6 +283,9 @@ def assess(jobs: list, slots: dict[str, int], closed: set[str] = frozenset(), re
         "incomplete": incomplete,
         "other_source_tags": other_tags,
         "other_source_notice": notice,
+        "link_notices": link_notices,
+        "link_notice": link_notice,
+        "pipeline_warnings": pipeline_warnings,
         "invalid": invalid,
         "redistributed": bool(redistribute),
     }
