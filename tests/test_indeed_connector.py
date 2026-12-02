@@ -108,8 +108,7 @@ class FetchPageRefusesIndeed(unittest.TestCase):
 
     def test_indeed_url_is_refused_without_a_request(self):
         with mock.patch.object(robots_check, "_fetch", no_network), \
-                mock.patch.object(fetch_page, "fetch_with_curl", no_network), \
-                mock.patch.object(fetch_page, "fetch_with_urllib", no_network):
+                mock.patch.object(fetch_page, "fetch_with_curl", no_network):
             code, out = self.run_main("https://to.indeed.com/aaexample123")
         self.assertEqual(code, 1)
         self.assertIn("terms of use", out)
@@ -123,8 +122,7 @@ class FetchPageRefusesIndeed(unittest.TestCase):
             return 302, "https://to.indeed.com/aaexample123"
 
         with mock.patch.object(robots_check, "_fetch", lambda url, ua: ("", 404)), \
-                mock.patch.object(fetch_page, "fetch_with_curl", fake_fetch), \
-                mock.patch.object(fetch_page, "fetch_with_urllib", fake_fetch):
+                mock.patch.object(fetch_page, "fetch_with_curl", fake_fetch):
             code, out = self.run_main("https://careers.example.ae/jobs/42")
         self.assertEqual(code, 1, out)
         self.assertEqual(fetched, ["https://careers.example.ae/jobs/42"])

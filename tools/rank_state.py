@@ -96,6 +96,9 @@ def load_state(path: Path) -> tuple[dict, dict]:
     seen = doc.get("seen") if isinstance(doc, dict) and "seen" in doc else doc
     if not isinstance(seen, dict):
         sys.exit(f"{path}: expected an object of job entries")
+    for key, value in seen.items():
+        if not isinstance(value, dict):
+            sys.exit(f"{path}: entry is not an object: {key}")
     return doc, seen
 
 
@@ -147,7 +150,8 @@ def norm(text) -> str:
     # Combining marks can distinguish names even after NFC (e.g. Indic vowels).
     return "".join(
         char for char in text
-        if char.isalnum() or unicodedata.category(char).startswith("M")
+        # "+" and "#" carry identity: "C++", "C#" and "C" are different jobs.
+        if char.isalnum() or char in "+#" or unicodedata.category(char).startswith("M")
     )
 
 
@@ -219,6 +223,7 @@ def cmd_candidates(args) -> int:
                 "portal": entry.get("portal"),
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
+                "employment_type": entry.get("employment_type"),
                 "source": entry.get("source"),
                 # The text itself stays on disk; the scorer reads it with `posting`.
                 "stored_posting": has_posting(entry),
@@ -493,6 +498,7 @@ def cmd_apply(args) -> int:
                 "language_note": entry.get("language_note"),
                 "deadline": entry.get("deadline"),
                 "posted_date": entry.get("posted_date"),
+                "employment_type": entry.get("employment_type"),
                 "urgent": bool(parsed and today <= parsed <= today + timedelta(days=URGENT_DAYS)),
                 "strengths": entry.get("strengths", []),
                 "gaps": entry.get("gaps", []),

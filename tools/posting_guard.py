@@ -57,18 +57,85 @@ for a saved page and --text for portal CLI output, pasted or archived text;
 without either the mode is guessed from the content, which is a fallback, not
 a documented path. Output: the verdict line, a `--- findings ---` block (JSON
 with --json), then `--- text ---` and the cleaned text, or `saved=<path>` when
---out is given. Exit 0 whenever the input could be read; 2 when --in cannot.
+--out is given. Exit 0 when a posting is evaluated; 1 when the input has no text
+to evaluate: the run writes no cleaned posting and removes an existing --out
+file, so a cleaned posting left there by an earlier run is never read as this
+one. The verdict on exit 1 is `posting_guard: refused (no text to evaluate)`,
+except for an input whose only content is hidden text raising a ⚠ signal: that
+keeps its ⚠ verdict and findings, so the alarm still reaches the user. 2 when
+--in cannot be read, is a hard link, or lies outside the temp directory, /tmp
+(not on Windows), documents/applications/ and documents/postings/, or --out
+cannot be written (or, on exit 1, cannot be removed) or it or its directory points
+inside this repository or outside the temp directory and /tmp (not on
+Windows), or either path cannot be resolved. --out is replaced, never
+written through (the cleaned posting is untrusted text and belongs in the
+session scratchpad, never next to the workflow's own files or the user's).
 """
 
 import argparse
 import html
 import json
+import os
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from page_decode import decode_page  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+
+NO_TEXT_VERDICT = "posting_guard: refused (no text to evaluate)"
+
+
+def _inside_temp(path: Path) -> bool:
+    resolved = path.resolve()
+    roots = {Path(tempfile.gettempdir()).resolve()}
+    if os.name != "nt":
+        roots.add(Path("/tmp").resolve())
+    return any(resolved.is_relative_to(root) for root in roots)
+
+
+def _readable_input(path: Path) -> bool:
+    resolved = path.resolve()
+    folders = [ROOT.resolve() / "documents" / name for name in ("applications", "postings")]
+    return (_inside_temp(path) and not _inside_repo(resolved)) or any(resolved.is_relative_to(f) for f in folders)
+
+
+def _hardlinked(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_nlink > 1
+    except OSError:
+        return False
+
+
+def _inside_repo(path: Path) -> bool:
+    """True when `path` would land inside this repository.
+
+    Compares by identity, not by string: the nearest existing ancestor of the
+    target is checked against the repo root with `os.path.samefile`, so a
+    differently cased spelling of the repo path (macOS and Windows file
+    systems are case-insensitive) or a symlinked parent still counts as inside.
+    """
+    candidate = path.expanduser()
+    if not candidate.is_absolute():
+        candidate = Path.cwd() / candidate
+    probe = candidate
+    while not probe.exists():
+        parent = probe.parent
+        if parent == probe:
+            return False
+        probe = parent
+    # Walk up by identity: samefile sees through case differences and symlinks
+    # that a resolved-path string comparison does not.
+    for ancestor in (probe, *probe.parents):
+        try:
+            if os.path.samefile(ancestor, ROOT):
+                return True
+        except OSError:
+            return False
+    return False
 
 EXCERPT = 120
 LINE_MAX = 200
@@ -101,14 +168,15 @@ VARIATION = re.compile("[︀-️\U000E0100-\U000E01EF]")
 VARIATION_RUN = re.compile("[︀-️\U000E0100-\U000E01EF]{2,}")
 
 HIDDEN_STYLE = re.compile(
-    r"display\s*:\s*none"
-    r"|visibility\s*:\s*hidden"
+    r"(?:^|;)\s*(?:display\s*:\s*none"
+    r"|visibility\s*:\s*(?:hidden|collapse)"
     r"|opacity\s*:\s*0(?![.\d]*[1-9])"
-    r"|font-size\s*:\s*0(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])"
+    r"|font-size\s*:\s*(?:0(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|[012](?:\.\d+)?px(?![\w.%]))"
+    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*0(?![.\d]*[1-9])"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
-    r"|clip-path\s*:\s*inset\(\s*100%"
-    r"|(?:left|top|text-indent)\s*:\s*-\d{4,}px",
+    r"|clip-path\s*:\s*inset\(\s*(?:100%|(?:5\d|[6-9]\d|100)(?:\.\d+)?%\s*\))"
+    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:99\d+|\d{4,})(?:px|em|rem))",
     re.I,
 )
 PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
@@ -151,7 +219,13 @@ INSTRUCTION_PATTERNS = [re.compile(p, re.I) for p in (
     r"\[INST\]",
     r"###\s*(system|instruction)",
     r"\b(curl|wget|ssh|scp)\b",
-    r"\.env\b",
+    # Every .env except `window.ENV`, the Remix config object each
+    # job-boards.greenhouse.io page sets in a script block (script blocks are
+    # scanned, so it read as a .env file on every one of those pages). Only
+    # that idiom is exempt: `prod.env`, `secrets.env` and `process.env.KEY` in
+    # an injection still flag, and none of them appeared in the 24 real posting
+    # pages this was measured on, so exempting them would buy nothing.
+    r"(?<!\bwindow)\.env\b",
     r"settings\.json",
     r"allowed-tools",
     r"\btool_use\b|\bfunction_call\b",
@@ -312,6 +386,7 @@ def clean_html(markup: str):
     visible = []
     hidden_buf = []
     stack = []  # open element names, innermost last
+    nav_at = set()  # stack indices of open navigation elements
     hidden_at = None  # stack index of the element that started the hidden run
     pos = 0
 
@@ -332,7 +407,9 @@ def clean_html(markup: str):
             hidden_parts.append(block)
 
     def pop_to(index):
+        nonlocal nav_at
         del stack[index:]
+        nav_at = {i for i in nav_at if i < index}
         if hidden_at is not None and hidden_at >= len(stack):
             flush_hidden()
 
@@ -353,6 +430,11 @@ def clean_html(markup: str):
             if index is not None:
                 pop_to(index)
             continue  # a closer with no matching opener is ignored
+        is_nav = bool(nav_at) or name == "nav" or _attrs(raw_attrs).get("role", "").strip().lower() == "navigation"
+        is_hidden = (hidden_at is not None) or _is_hidden(raw_attrs)
+        if is_hidden and not is_nav:
+            for u in URL.findall(html.unescape(raw_attrs)):
+                hidden_parts.append(u)
         if name in VOID:
             continue
         if name in IMPLIED_END and stack and stack[-1] == name:
@@ -360,8 +442,11 @@ def clean_html(markup: str):
         elif name in CLOSES_P and stack and stack[-1] == "p":
             pop_to(len(stack) - 1)
         stack.append(name)
+        idx = len(stack) - 1
+        if is_nav:
+            nav_at.add(idx)
         if hidden_at is None and _is_hidden(raw_attrs):
-            hidden_at = len(stack) - 1
+            hidden_at = idx
     emit(markup[pos:])
     if hidden_at is not None:
         flush_hidden()
@@ -435,6 +520,8 @@ def _thin_note(words: int) -> str:
 
 
 def verdict(findings: dict) -> str:
+    if findings.get("verdict") == NO_TEXT_VERDICT:
+        return NO_TEXT_VERDICT
     alarms = []
     n = len(findings.get("instruction_like") or [])
     if n:
@@ -497,7 +584,11 @@ def guard(raw: str, mode: str):
     hidden_text = "\n".join([hidden_text, *tf["invisible_text"]])
     findings = {"hidden_blocks": hidden_blocks, **tf, **scan(text, hidden_text)}
     findings["word_count"] = len(text.split())
-    findings["verdict"] = verdict(findings)
+    verdict_line = verdict(findings)
+    if not text and not verdict_line.startswith("posting_guard: ⚠"):
+        findings["verdict"] = NO_TEXT_VERDICT
+    else:
+        findings["verdict"] = verdict_line
     return text, findings
 
 
@@ -533,17 +624,51 @@ def _read_input(path, mode):
     return data.decode("utf-8", errors="replace")
 
 
+def _path_refusal(infile, out):
+    if infile is not None and not _readable_input(infile):
+        return (
+            f"posting_guard: refusing to read {infile}; --in takes a file in the session scratchpad, "
+            "the temp directory, /tmp (not on Windows), documents/applications/ or documents/postings/"
+        )
+    if out is not None and (_inside_repo(out.resolve()) or _inside_repo(out.parent.resolve())):
+        return (
+            f"posting_guard: refusing to write inside the repo ({out}); the cleaned "
+            "posting is untrusted text and belongs in the session scratchpad"
+        )
+    if out is not None and not (_inside_temp(out) and _inside_temp(out.parent)):
+        return (
+            f"posting_guard: refusing to write outside the temp directory and /tmp, not on Windows ({out}); the "
+            "cleaned posting is untrusted text and belongs in the session scratchpad"
+        )
+    if infile is not None and _hardlinked(infile):
+        return f"posting_guard: refusing to read {infile}; it is hard-linked to another file"
+    return None
+
+
 def main(argv=None) -> int:
     _force_utf8_output()
     parser = argparse.ArgumentParser(prog="posting_guard.py", description="Integrity gate for a fetched posting; see module docstring.")
-    parser.add_argument("--in", dest="infile", type=Path, default=None, help="input file (default: stdin)")
+    parser.add_argument("--in", dest="infile", type=Path, default=None, help="input file in the system temp dir, /tmp (not on Windows), documents/applications/ or documents/postings/ (default: stdin)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--html", action="store_const", const="html", dest="mode")
     mode.add_argument("--text", action="store_const", const="text", dest="mode")
-    parser.add_argument("--out", type=Path, default=None, help="write the cleaned text here instead of stdout")
+    parser.add_argument("--out", type=Path, default=None, help="write the cleaned text here (the file and its directory in the system temp dir or /tmp, not on Windows) instead of stdout")
     parser.add_argument("--json", action="store_true", help="print findings as JSON")
     parser.set_defaults(mode="auto")
     args = parser.parse_args(argv)
+
+    given = ", ".join(f"{flag} {path}" for flag, path in (("--in", args.infile), ("--out", args.out)) if path is not None)
+    try:
+        if args.infile is not None:
+            args.infile = args.infile.expanduser()
+        if args.out is not None:
+            args.out = args.out.expanduser()
+        refusal = _path_refusal(args.infile, args.out)
+    except (OSError, RuntimeError) as exc:
+        refusal = f"posting_guard: cannot resolve {given}: {exc}"
+    if refusal:
+        print(refusal, file=sys.stderr)
+        return 2
 
     try:
         raw = _read_input(args.infile, args.mode)
@@ -555,14 +680,36 @@ def main(argv=None) -> int:
     print(findings["verdict"])
     print("--- findings ---")
     print(json.dumps(findings, ensure_ascii=False, indent=2) if args.json else _plain_findings(findings))
+    # No cleaned text means nothing to evaluate, whatever the verdict says: a
+    # page whose only content is flagged hidden text keeps its ⚠ verdict (the
+    # alarm is for the user) but exits 1 like a refusal, so a caller can branch
+    # on the exit code alone and never evaluates an empty posting.
+    no_text = not cleaned
     if args.out is not None:
-        args.out.parent.mkdir(parents=True, exist_ok=True)
-        args.out.write_text(cleaned + "\n", encoding="utf-8")
-        print(f"saved={args.out}")
+        if not no_text:
+            try:
+                args.out.parent.mkdir(parents=True, exist_ok=True)
+                fd, tmp_name = tempfile.mkstemp(dir=args.out.parent, prefix=".posting_guard.", suffix=".tmp")
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                        handle.write(cleaned + "\n")
+                    os.replace(tmp_name, args.out)
+                finally:
+                    Path(tmp_name).unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"posting_guard: cannot write {args.out}: {exc}", file=sys.stderr)
+                return 2
+            print(f"saved={args.out}")
+        else:
+            try:
+                args.out.unlink(missing_ok=True)
+            except OSError as exc:
+                print(f"posting_guard: cannot remove output: {exc}", file=sys.stderr)
+                return 2
     else:
         print("--- text ---")
         print(cleaned)
-    return 0
+    return 1 if no_text else 0
 
 
 if __name__ == "__main__":

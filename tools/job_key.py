@@ -38,9 +38,10 @@ Usage:
   python3 tools/job_key.py --audit job_scraper/seen_jobs.json
   python3 tools/job_key.py --audit --migrate
 
-`--audit --migrate` rewrites keys that no longer match the current rule, in
-place: backup first, old->new reported, a new key that already exists is
-reported and left alone, and a second run changes nothing.
+`--audit --migrate` rewrites, in place, the company_title keys that no longer
+match the current rule: backup first, old->new reported, a new key that already
+exists is reported and left alone, and a second run changes nothing. Malformed
+keys and legacy three-part keys are reported by the audit, not renamed.
 
 Exit 0 when a key is produced, or when an audit finds nothing. Exit 1 when an
 audit finds violations.
@@ -105,6 +106,8 @@ def slugify(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", str(text))
     folded = decomposed.translate(_LATIN_FOLD_TABLE)
     ascii_only = folded.encode("ascii", "ignore").decode("ascii")
+    # Spell out "+" and "#" so "C++", "C#" and "C" titles keep distinct keys.
+    ascii_only = ascii_only.replace("+", "plus").replace("#", "sharp")
     return _NON_SLUG.sub("-", ascii_only.lower()).strip("-")
 
 
@@ -375,7 +378,7 @@ def main() -> int:
     ap.add_argument("--title")
     ap.add_argument("--url", default="")
     ap.add_argument("--audit", nargs="?", const=str(STATE), metavar="STATE_JSON")
-    ap.add_argument("--migrate", action="store_true", help="with --audit: rewrite drifted keys in place (backup first)")
+    ap.add_argument("--migrate", action="store_true", help="with --audit: rewrite drifted company_title keys in place (backup first; malformed and legacy keys are only reported)")
     args = ap.parse_args()
 
     if args.migrate and not args.audit:
