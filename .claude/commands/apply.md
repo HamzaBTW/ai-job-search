@@ -242,45 +242,30 @@ After all edits are applied, the two files on disk are the final drafts.
 
 ## Step 5: DRAFTER - Compile & Inspect PDFs (MANDATORY)
 
-**Never skip this step.** The source files looking fine is not sufficient — page-break decisions are unpredictable and commonly produce broken layouts (orphaned job titles separated from their bullets, cover letters spilling to 2 pages, bullet fonts not matching body text). Compile both documents and visually verify the PDFs before presenting.
+**Never skip this step.** The source files looking fine is not sufficient — page-break decisions are unpredictable and commonly produce broken layouts (orphaned job titles separated from their bullets, cover letters spilling to 2 pages, bullet fonts not matching body text). Build, mechanically verify, and inspect both PDFs before presenting.
 
-### 5a. Compile
+### 5a. Build, verify & clean (`tools/build_doc.py`)
 
-Use `<CV_COMPILE>` and `<COVER_COMPILE>` resolved in Step 2 (the active template's declared compile command, or the stock defaults below if no custom template is active):
+Run one pre-approved command per document (no `cd &&`, brace expansion, or `rm -rf`):
 
 ```bash
-cd cv && lualatex -interaction=nonstopmode main_<company>_<role>.tex
-cd ../cover_letters && xelatex -interaction=nonstopmode cover_<company>_<role>.tex
+python3 tools/build_doc.py --source cv/main_<company>_<role>.tex --pages 2 --ascii-dates --dump-text cv/main_<company>_<role>.txt
+python3 tools/build_doc.py --source cover_letters/cover_<company>_<role>.tex --pages 1
 ```
 
-- **Stock CV** uses **lualatex** — pdflatex fails on modern MiKTeX with fontawesome5 font-expansion errors. lualatex handles the same sources cleanly.
-- **Stock cover letter** uses **xelatex** — cover.cls requires fontspec.
-- **Custom template active:** run its declared `<CV_COMPILE>`/`<COVER_COMPILE>` command instead, substituting the actual filename for `<file>`. Never fall back to lualatex/xelatex when a custom template's compile command is a different toolchain (e.g. `typst compile`) — that command is what the manifest actually verified in `/add-template` Step 4.
-
-If either compile fails, fix the error and re-compile until clean. A missing `.sty`/`.cls` error: follow **Missing LaTeX packages** in `05-cv-templates.md`.
+- **Fixed compilers:** `build_doc.py` automatically runs **lualatex** for `cv/*.tex` (pdflatex fails on modern MiKTeX with fontawesome5 font-expansion errors), **xelatex** for `cover_letters/*.tex` (`cover.cls` requires `fontspec`), and **typst** (`typst compile`) for `*.typ` templates registered via `/add-template` (substitute `<CV_EXT>` / `<COVER_EXT>` and the active template's declared **Page limit**; pass `--skip-layout` if a custom template's footer sits outside the stock 90pt band). For a custom template using a non-standard compiler outside `lualatex`/`xelatex`/`typst`, run its declared `<CV_COMPILE>`/`<COVER_COMPILE>` command directly with user approval.
+- **Sandbox-safe cache & cleanup:** `build_doc.py` isolates TeX font caches automatically when a sandbox restricts user cache writes, runs `verify_pdf.py` (page count, `--ascii-dates`, `--dump-text`) before `verify_layout.py` (page geometry), removes intermediate `.aux/.log/.out/.fls/.fdb_latexmk/.synctex.gz` and ephemeral `build/` files in Python, and prints one JSON report.
+- **Compile errors:** On `"stage": "compile"`, inspect `"compile_errors"` and fix the source until `"ok": true`. If `"missing_latex_file"` is present (a missing `.sty`/`.cls`), follow **Missing LaTeX packages** in `05-cv-templates.md`.
 
 ### 5b. Inspect layout
 
-**Measure first, then look.** A visual read catches gross breakage but cannot tell you that a page is 40% empty, and the failure below survives both a clean compile and a correct page count:
+**Measure first, then look.** `build_doc.py` enforces the exact page counts (`--pages 2` on the CV and `--pages 1` on the cover letter via `verify_pdf.py`) before running `verify_layout.py` on each PDF. It exits 1 (`"stage": "verify_pdf"` or `"stage": "verify_layout"`) on wrong page count, a hole over 100pt (~7 blank lines, typically caused when an unbreakable moderncv `\cventry` tabular jumps to the next page — fix by shortening the entry after the hole, never by stretching the page), a non-final page ending more than 25% early, body text colliding with the footer, a final page more than 35% empty, or an orphaned entry header / section heading at a page break.
 
-```bash
-python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --pages 2
-python3 tools/verify_pdf.py cover_letters/cover_<company>_<role>.pdf --pages 1
-python3 tools/verify_layout.py cv/main_<company>_<role>.pdf
-python3 tools/verify_layout.py cover_letters/cover_<company>_<role>.pdf
-```
+If Poppler is missing or no `pdftotext` on PATH supports `-bbox` (Git for Windows ships an xpdf build without it), `build_doc.py` reports `"layout": {"status": "skipped", ...}` without failing the build — note the degraded mode in the Step 6 report.
 
-The two `--pages` lines are the page-count check: exactly 2 pages for the CV and exactly 1 for the cover letter (the hard limits in `05-cv-templates.md` and `06-cover-letter-templates.md`), exit 1 otherwise. With a custom template active, substitute its declared **Page limit** from the `ACTIVE-TEMPLATE` block. Nothing else runs this check - `verify_layout.py` deliberately leaves page count to it, and Step 5d's extraction call passes no `--pages` - so if these lines are skipped, the page budget is enforced by nothing but the visual read below.
-
-The layout script reports, per page, where the text starts and stops, bottom whitespace as a share of page height, and the largest vertical gap between lines. It exits 1 on: a hole over 100pt (~7 blank lines), a non-final page ending more than 25% early, body text colliding with the page-number footer, a final page more than 35% empty, and an entry header or section heading stranded at a page break. Page count is **not** checked here — that is `verify_pdf.py --pages`'s job, and the two `--pages` lines above run it.
-
-The hole check is the one a visual read misses. A moderncv `\cventry` renders as a `tabular`, so it is an **unbreakable block**: when it does not fit in the space left, the whole entry jumps to the next page and leaves a hole behind, while the document still compiles and still reports the right page count. Fix it by shortening the entry that follows the hole, not by stretching the page.
-
-If Poppler is missing, or no `pdftotext` on PATH supports `-bbox` (Git for Windows ships an xpdf build without it), the script exits 2 with `skipped:` - note the degraded mode in the Step 6 report and rely on the visual inspection alone. Exit 2 is never a layout verdict.
-
-The thresholds are calibrated for the stock moderncv and `cover.cls` geometry; a template registered via `/add-template` may report a phantom hole above a footer the 90pt band does not cover.
-
-Then read both PDFs via the Read tool and verify:
+**Visual inspection (capability-conditional):**
+- When your runtime can view PDFs natively (or view page PNGs rendered into system temp via `--render-png`), inspect both documents visually as a second check.
+- In text-only runtimes (or where `Read` reads text files only), **never read raw `.pdf` bytes as text**; rely on `build_doc.py` reporting `"ok": true` (`verify_pdf` + `verify_layout` clean).
 
 **CV (`cv/main_<company>_<role>.pdf`):**
 - [ ] Exactly 2 pages (not 1, not 3)
@@ -311,19 +296,9 @@ An ATS parser reads the PDF's embedded **text layer**, not the rendered page —
 
 **Availability check:** extract with `python3 tools/verify_pdf.py` (tries **pypdf** first — BSD, `pip install pypdf` — then Poppler `pdftotext`). If both are missing, print a one-line warning that the mechanical parse check is skipped, do the keyword-coverage check (item 3 below) against your visual Read of the PDF instead, and note the degraded mode in the Step 6 report. Same graceful-skip pattern as the salary lookup. If a documented fallback still shells out to `pdftotext -layout`, keep the `-enc UTF-8` flag: Xpdf-based builds default to Latin-1 output, and without it a correct non-ASCII CV fails the replacement-character check below.
 
-**1. Extract the text layer:**
+**1. Text layer dumped in Step 5a (`cv/main_<company>_<role>.txt`):**
 
-```bash
-python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --dump-text cv/main_<company>_<role>.txt
-```
-
-`--ascii-dates` is the date-range check from `05-cv-templates.md` ("Date fields must be ASCII ranges"): it exits 1 if the raw text layer has a year joined to a Unicode dash - the en-dash LaTeX makes from `--`, which a Workday import dropped together with the date - naming each hit and its code point. It reads the raw layer, not the folded comparison `--contains` uses, which is why `--contains "2016-2024"` cannot catch this. The dump is written before the check runs, so a failure still leaves the `.txt`. Fix a hit in the `<CV_EXT>` date argument (a single ASCII hyphen), then re-run 5a-5c and re-extract.
-
-The command prints `extractor: pypdf` or `extractor: pdftotext`. Record that name in the Step 6 report. Read the `.txt` file. If that tool is unavailable, the Poppler fallback is:
-
-```bash
-cd cv && pdftotext -layout -enc UTF-8 main_<company>_<role>.pdf main_<company>_<role>.txt
-```
+Step 5a's CV `build_doc.py` call already ran `verify_pdf.py` with `--ascii-dates` and `--dump-text cv/main_<company>_<role>.txt` (standalone re-run if needed: `python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --ascii-dates --dump-text cv/main_<company>_<role>.txt`). Record `"extractor"` (`pypdf` or `pdftotext`) in the Step 6 report and read `cv/main_<company>_<role>.txt`.
 
 **2. Parseability checks** on the extracted text:
 
@@ -349,18 +324,11 @@ Failures here are template-level problems: fix them in the `<CV_EXT>` source (e.
 > **Note:** A multi-word phrase reported missing may be a punctuation-spacing artifact between extractors (pypdf sometimes inserts spaces around punctuation that Poppler does not). Re-check against the other extractor before concluding the text is absent.
 
 
-**4. Clean up:** delete the extracted `.txt` file.
+**4. Clean up:** remove the extracted `.txt` dump (`build_doc.py` in Step 5a already deleted intermediate LaTeX/build artifacts automatically):
 
-### 5e. Clean up build artifacts
-
-After the final clean compile (and after 5b-5d have passed), delete the intermediate files the compile command left behind. Keep the source (`<CV_EXT>`/`<COVER_EXT>`), the `.pdf`, and every template asset (`cover.cls`, `OpenFonts/`, a custom template's files).
-
-- **Stock or custom LaTeX toolchain:**
-  ```bash
-  rm -f cv/main_<company>_<role>.{aux,log,out,fls,fdb_latexmk,synctex.gz} cover_letters/cover_<company>_<role>.{aux,log,out,fls,fdb_latexmk,synctex.gz}
-  ```
-- **Custom template whose compile command redirects to `build/`:** also `rm -rf cv/build cover_letters/build` (`/add-template` Step 4 already says `/apply` must delete it).
-- **Zero-artifact toolchain (e.g. `typst compile`):** nothing to delete.
+```bash
+python3 tools/build_doc.py --clean-dump cv/main_<company>_<role>.txt
+```
 
 ---
 

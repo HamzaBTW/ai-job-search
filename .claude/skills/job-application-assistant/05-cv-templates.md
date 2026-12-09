@@ -1,5 +1,5 @@
 ---
-framework_version: 1.4.12
+framework_version: 1.4.13
 ---
 
 # CV Templates and Tailoring Guide
@@ -16,11 +16,13 @@ All CVs use the moderncv LaTeX package with the "banking" style and "blue" color
 
 ### Compile command
 
+> **Windows:** run these tools as `python`, not `python3`. A python.org install ships no `python3`, so that name reaches the Microsoft Store alias, which either exits 49 with no output (#669) or starts a separate Store Python without the packages `pip` installed (such as pypdf). `.claude/settings.json` allows both spellings.
+
 ```bash
-cd cv && lualatex -interaction=nonstopmode main_<company>_<role>.tex
+python3 tools/build_doc.py --source cv/main_<company>_<role>.tex --pages 2 --ascii-dates --dump-text cv/main_<company>_<role>.txt
 ```
 
-Expected output: `Output written on main_<company>_<role>.pdf (2 pages, ...)`. Any page count other than 2 is a failure that must be fixed before presenting to the user.
+Runs `lualatex` inside `cv/` without shell chaining, verifies the 2-page budget, ASCII date ranges, ATS text extraction, and page layout geometry (`verify_pdf.py` + `verify_layout.py`), and cleans up intermediate LaTeX artifacts automatically. Any page count other than 2 or layout defect exits 1 and must be fixed before presenting to the user.
 
 ### Missing LaTeX packages
 
@@ -285,9 +287,7 @@ Restore the highest-relevance item that was previously cut — a CV that ends mi
 
 ## ATS Parseability
 
-Most employers run CVs through an ATS before a human sees them, and the ATS reads the PDF's embedded **text layer**, not the rendered page. A CV can pass visual inspection and still extract as garbage. After the layout passes the compile-and-inspect loop, verify the text layer:
-
-> **Windows:** run these tools as `python`, not `python3`. A python.org install ships no `python3`, so that name reaches the Microsoft Store alias, which either exits 49 with no output (#669) or starts a separate Store Python without the packages `pip` installed (such as pypdf). `.claude/settings.json` allows both spellings.
+Most employers run CVs through an ATS before a human sees them, and the ATS reads the PDF's embedded **text layer**, not the rendered page. A CV can pass visual inspection and still extract as garbage. `build_doc.py --dump-text` (or `verify_pdf.py --dump-text` standalone) extracts the text layer for inspection:
 
 ```bash
 python3 tools/verify_pdf.py cv/main_<company>_<role>.pdf --dump-text cv/main_<company>_<role>.txt
