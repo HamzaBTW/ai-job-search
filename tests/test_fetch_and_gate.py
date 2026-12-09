@@ -211,6 +211,14 @@ class PostingIntakeTest(unittest.TestCase):
 
 
 class PostingIntakeCommandTest(unittest.TestCase):
+    def test_help_works_in_isolated_python(self):
+        result = subprocess.run(
+            [sys.executable, "-I", str(TOOLS / "fetch_and_gate.py"), "--help"],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("{url,file,portal}", result.stdout)
+
     def test_preapproved_subcommands_cannot_select_portal(self):
         for args in (("url", URL), ("file", "--in", "posting.txt")):
             with self.subTest(args=args):

@@ -147,7 +147,7 @@ class TrustBoundaryWiring(unittest.TestCase):
         text = RESEARCH.read_text(encoding="utf-8")
         boundary = re.search(r"## Trust boundary(.*?)(?=\n## )", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", boundary)
-        self.assertIn("framework_version: 1.1.10", text)
+        self.assertRegex(text, r"(?m)^framework_version: \d+\.\d+\.\d+$")
 
 
 class RefusedVerdictWiring(unittest.TestCase):

@@ -20,6 +20,7 @@ from threading import Thread
 import time
 from urllib.parse import urlsplit
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fetch_page
 from page_decode import decode_page
 import posting_guard

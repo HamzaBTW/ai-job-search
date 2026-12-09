@@ -1,5 +1,5 @@
 ---
-framework_version: 1.1.10
+framework_version: 1.1.11
 ---
 
 # Web Research and Fetching
@@ -82,7 +82,7 @@ python3 tools/fetch_and_gate.py file --in documents/postings/_intake.txt --text 
 
 For an existing file, use the system temp directory, `/tmp` on POSIX, `documents/postings/` or `documents/applications/`. Use `--html` for saved HTML. Only use `--consume` for a temporary file in `documents/postings/` or system temp. Leave application archives in place.
 
-The gate prints a verdict and findings, followed by cleaned text. Exit 1 means either `acquisition_refused` before the gate (robots refusal or unsuccessful HTTP response), or no readable posting after it. In the second case show any warning findings. Exit 2 means the command failed before producing a usable gate result. Never evaluate ungated text. By default a successful run produces a temporary receipt with full `cleaned_text` and finding counts. When the displayed text is capped, use that field if the workflow needs the full posting. Use `--no-receipt` when the workflow only needs the preview.
+The gate prints a verdict and findings, followed by cleaned text. Exit 1 means either `acquisition_refused` before the gate (robots refusal or unsuccessful HTTP response), or no readable posting after it. In the second case show any warning findings. Exit 2 means the command failed before producing a usable gate result. Never evaluate ungated text. By default a successful run produces a temporary receipt with full `cleaned_text` and finding counts. Keep its `receipt=<path>` for the archive command. If you need more text in context, repeat the same intake with a larger `--max-chars`. Workspace-confined Read tools cannot open system-temp receipts directly. Use `--no-receipt` when the workflow only needs the preview.
 
 ### Login walls are a different failure
 
