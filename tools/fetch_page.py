@@ -52,6 +52,7 @@ Exit codes: 0 fetched; 1 refused by robots policy (go to escalation step 4);
 """
 
 import argparse
+from dataclasses import dataclass
 from functools import lru_cache
 import hashlib
 import html
@@ -219,6 +220,91 @@ def _force_utf8_output() -> None:
             reconfigure(encoding="utf-8")
 
 
+@dataclass(frozen=True)
+class FetchResult:
+    http_code: int
+    bytes_written: int
+    gate_messages: tuple[str, ...]
+
+
+class TransportError(Exception):
+    def __init__(self, message: str, gate_messages=()):
+        super().__init__(message)
+        self.gate_messages = tuple(gate_messages)
+
+
+class RobotsRefused(TransportError):
+    pass
+
+
+def fetch_url(url: str, out: Path) -> FetchResult:
+    """Fetch to a validated temp path without printing the response or diagnostics."""
+    scheme = urlsplit(url).scheme.lower()
+    if scheme not in ("http", "https"):
+        raise TransportError(f"only http(s) URLs are fetched, got scheme {scheme!r}")
+
+    try:
+        out = out.expanduser()
+        in_repo = _inside_repo(out.resolve()) or _inside_repo(out.parent.resolve())
+        in_temp = _inside_temp(out) and _inside_temp(out.parent)
+    except (OSError, RuntimeError) as exc:
+        raise TransportError(f"cannot resolve the --out path ({out}): {exc}") from exc
+    if in_repo:
+        raise TransportError(
+            f"refusing to write inside the repo ({out}); fetched content is "
+            "untrusted and belongs in the session scratchpad or the temp directory"
+        )
+    if not in_temp:
+        raise TransportError(
+            f"refusing to write outside the temp directory ({out}); fetched content "
+            "is untrusted and belongs in the session scratchpad or the temp directory"
+        )
+
+    current = url
+    deadline = None
+    messages = []
+    try:
+        for redirects in range(MAX_REDIRECTS + 1):
+            scheme = urlsplit(current).scheme.lower()
+            if scheme not in ("http", "https"):
+                raise RuntimeError("redirect target is not http(s)")
+            rc, message = gate(current)
+            messages.append(message)
+            if rc != 0:
+                raise RobotsRefused(
+                    "refused - robots.txt does not permit this path, so the "
+                    "browser-header retry does not run. Go to escalation step 4: search for "
+                    "the employer's own posting.",
+                    messages,
+                )
+            if deadline is None:
+                deadline = time.monotonic() + TIMEOUT_SECONDS
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("fetch exceeded the time limit")
+            out.parent.mkdir(parents=True, exist_ok=True)
+            fd, body_name = tempfile.mkstemp(dir=out.parent, prefix=".fetch_page.", suffix=".tmp")
+            os.close(fd)
+            body = Path(body_name)
+            try:
+                code, location = fetch_with_curl(current, body, remaining)
+                if code in (301, 302, 303, 307, 308) and location:
+                    if redirects == MAX_REDIRECTS:
+                        raise RuntimeError(f"more than {MAX_REDIRECTS} redirects")
+                    current = urljoin(current, quote(location, encoding="iso-8859-1", safe=string.punctuation))
+                    continue
+                os.replace(body, out)
+                return FetchResult(code, out.stat().st_size, tuple(messages))
+            finally:
+                body.unlink(missing_ok=True)
+    except RobotsRefused:
+        raise
+    except Exception as exc:
+        # Only RuntimeError text is ours; other messages can quote a site-controlled URL.
+        detail = f": {exc}" if type(exc) is RuntimeError else ""
+        raise TransportError(f"{type(exc).__name__}{detail}", messages) from exc
+
+
 def main(argv=None) -> int:
     _force_utf8_output()
     parser = argparse.ArgumentParser(
@@ -232,79 +318,22 @@ def main(argv=None) -> int:
     parser.add_argument("--max-chars", type=int, default=6000, help="cap for --text (default 6000)")
     args = parser.parse_args(argv)
 
-    scheme = urlsplit(args.url).scheme.lower()
-    if scheme not in ("http", "https"):
-        print(f"fetch_page: only http(s) URLs are fetched, got scheme {scheme!r}", file=sys.stderr)
-        return 2
-
     out = args.out if args.out is not None else _default_out(args.url)
     try:
-        out = out.expanduser()
-        in_repo = _inside_repo(out.resolve()) or _inside_repo(out.parent.resolve())
-        in_temp = _inside_temp(out) and _inside_temp(out.parent)
-    except (OSError, RuntimeError) as exc:
-        print(f"fetch_page: cannot resolve the --out path ({out}): {exc}", file=sys.stderr)
-        return 2
-    if in_repo:
-        print(
-            f"fetch_page: refusing to write inside the repo ({out}); fetched content is "
-            "untrusted and belongs in the session scratchpad or the temp directory",
-            file=sys.stderr,
-        )
-        return 2
-    if not in_temp:
-        print(
-            f"fetch_page: refusing to write outside the temp directory ({out}); fetched content "
-            "is untrusted and belongs in the session scratchpad or the temp directory",
-            file=sys.stderr,
-        )
-        return 2
-
-    try:
-        current = args.url
-        deadline = None
-        for redirects in range(MAX_REDIRECTS + 1):
-            scheme = urlsplit(current).scheme.lower()
-            if scheme not in ("http", "https"):
-                raise RuntimeError("redirect target is not http(s)")
-            rc, message = gate(current)
+        result = fetch_url(args.url, out)
+    except TransportError as exc:
+        for message in exc.gate_messages:
             print(message)
-            if rc != 0:
-                print(
-                    "fetch_page: refused - robots.txt does not permit this path, so the "
-                    "browser-header retry does not run. Go to escalation step 4: search for "
-                    "the employer's own posting."
-                )
-                return 1
-            if deadline is None:
-                deadline = time.monotonic() + TIMEOUT_SECONDS
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("fetch exceeded the time limit")
-            out.parent.mkdir(parents=True, exist_ok=True)
-            fd, body_name = tempfile.mkstemp(dir=out.parent, prefix=".fetch_page.", suffix=".tmp")
-            os.close(fd)  # curl may reopen the path on Windows
-            body = Path(body_name)
-            try:
-                code, location = fetch_with_curl(current, body, remaining)
-                if code in (301, 302, 303, 307, 308) and location:
-                    if redirects == MAX_REDIRECTS:
-                        raise RuntimeError(f"more than {MAX_REDIRECTS} redirects")
-                    # Encode the header's raw bytes before resolving; preserve Unicode in the base URL.
-                    current = urljoin(current, quote(location, encoding="iso-8859-1", safe=string.punctuation))
-                    continue
-                os.replace(body, out)
-                status = f"HTTP {code} size={out.stat().st_size}"
-                break
-            finally:
-                body.unlink(missing_ok=True)
-    except Exception as exc:  # transport failures of any shape: report, exit 2
-        # Only RuntimeError text is ours; other messages can quote a site-controlled URL.
-        detail = f": {exc}" if type(exc) is RuntimeError else ""
-        print(f"fetch_page: {type(exc).__name__}{detail}", file=sys.stderr)
+        if isinstance(exc, RobotsRefused):
+            print(f"fetch_page: {exc}")
+            return 1
+        print(f"fetch_page: {exc}", file=sys.stderr)
         return 2
 
-    print(f"{status} saved={out}")
+    for message in result.gate_messages:
+        print(message)
+    out = out.expanduser()
+    print(f"HTTP {result.http_code} size={result.bytes_written} saved={out}")
     if args.text:
         print("--- text ---")
         print(strip_tags(decode_page(out.read_bytes()), args.max_chars))

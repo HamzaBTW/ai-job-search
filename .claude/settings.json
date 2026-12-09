@@ -20,6 +20,10 @@
       "Bash(python3 tools/fetch_page.py:*)",
       "Bash(python tools/posting_guard.py:*)",
       "Bash(python3 tools/posting_guard.py:*)",
+      "Bash(python tools/fetch_and_gate.py url:*)",
+      "Bash(python3 tools/fetch_and_gate.py url:*)",
+      "Bash(python tools/fetch_and_gate.py file:*)",
+      "Bash(python3 tools/fetch_and_gate.py file:*)",
       "Bash(python tools/html_report.py:*)",
       "Bash(python3 tools/html_report.py:*)"
     ],

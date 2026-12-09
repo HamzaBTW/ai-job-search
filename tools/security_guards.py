@@ -108,6 +108,10 @@ ALLOWED_PERMISSIONS = {
     # Reads a file or stdin, writes only to an explicit --out, never fetches.
     "Bash(python tools/posting_guard.py:*)",
     "Bash(python3 tools/posting_guard.py:*)",
+    "Bash(python tools/fetch_and_gate.py url:*)",
+    "Bash(python3 tools/fetch_and_gate.py url:*)",
+    "Bash(python tools/fetch_and_gate.py file:*)",
+    "Bash(python3 tools/fetch_and_gate.py file:*)",
     # /html-report. Reads the tracker and archives, writes one .html file;
     # the script refuses any --out that does not end in .html.
     "Bash(python tools/html_report.py:*)",
@@ -329,6 +333,10 @@ ALLOWED_SKILL_TOOLS = {
     "Bash(python3 tools/job_key.py:*)",
     "Bash(python tools/posting_guard.py:*)",
     "Bash(python3 tools/posting_guard.py:*)",
+    "Bash(python tools/fetch_and_gate.py url:*)",
+    "Bash(python3 tools/fetch_and_gate.py url:*)",
+    "Bash(python tools/fetch_and_gate.py file:*)",
+    "Bash(python3 tools/fetch_and_gate.py file:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
 }
