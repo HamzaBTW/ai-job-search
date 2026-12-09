@@ -108,6 +108,10 @@ ALLOWED_PERMISSIONS = {
     # Reads a file or stdin, writes only to an explicit --out, never fetches.
     "Bash(python tools/posting_guard.py:*)",
     "Bash(python3 tools/posting_guard.py:*)",
+    # /apply and /outcome. Writes the tracker and the application archive
+    # under the workspace, with temp receipts as read-only inputs.
+    "Bash(python tools/outcome_state.py:*)",
+    "Bash(python3 tools/outcome_state.py:*)",
     # /html-report. Reads the tracker and archives, writes one .html file;
     # the script refuses any --out that does not end in .html.
     "Bash(python tools/html_report.py:*)",
@@ -218,6 +222,7 @@ REQUIRED_IGNORE_RULES = [
     # /interview's prep packs land under documents/applications/**, above.
     "documents/interview/**",
     "job_search_tracker.csv",
+    "/.outcome-*.tmp",  # Atomic tracker staging can contain the same personal data.
     "gmail_sync/",
     "reports/",
     "upskill/*.md",
