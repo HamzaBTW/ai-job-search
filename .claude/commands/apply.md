@@ -245,7 +245,7 @@ After all edits are applied, the two files on disk are the final drafts.
 
 ### 5a. Build, verify & clean (`tools/build_doc.py`)
 
-Run one pre-approved command per document (no `cd &&`, brace expansion, or `rm -rf`):
+Run one pre-approved command per document (no chained shell commands, brace expansion, or recursive deletion):
 
 ```bash
 python3 tools/build_doc.py --source cv/main_<company>_<role>.tex --pages 2 --ascii-dates --dump-text cv/main_<company>_<role>.txt

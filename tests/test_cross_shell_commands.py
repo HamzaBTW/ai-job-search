@@ -173,7 +173,10 @@ class ConsumedResults(unittest.TestCase):
         original = self.root / "results.json"
         original.write_text("[]", encoding="utf-8")
         linked = self.postings / "results.json"
-        os.link(original, linked)
+        try:
+            os.link(original, linked)
+        except (NotImplementedError, OSError) as exc:
+            self.skipTest(f"hardlinks are unavailable: {exc}")
         for tool, action in self.COMMANDS:
             with self.subTest(action=action):
                 result = self.consume(tool, action, linked)
