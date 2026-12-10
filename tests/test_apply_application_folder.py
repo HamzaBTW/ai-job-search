@@ -32,7 +32,7 @@ class Step5fCopiesThePdfs(unittest.TestCase):
 
     def test_step_runs_after_the_checks_and_cleanup(self):
         text = APPLY.read_text(encoding="utf-8")
-        self.assertLess(text.index("### 5e. Clean up build artifacts"), text.index(HEADING))
+        self.assertLess(text.index("**4. Clean up:**"), text.index(HEADING))
         self.assertLess(text.index(HEADING), text.index("## Step 6: Present Final Output"))
 
     def test_folder_uses_the_shared_subfolder_rule(self):

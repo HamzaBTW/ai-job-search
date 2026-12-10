@@ -34,9 +34,13 @@ class PostingIntakeTest(unittest.TestCase):
         self.drop.mkdir(parents=True)
         self.archive = self.repo / "documents" / "applications" / "job_posting.md"
         self.archive.parent.mkdir()
-        self.enterContext(patch.object(fetch_page, "ROOT", self.repo))
-        self.enterContext(patch.object(posting_guard, "ROOT", self.repo))
-        self.enterContext(patch.object(tempfile, "gettempdir", return_value=str(self.temp)))
+        for patcher in (
+            patch.object(fetch_page, "ROOT", self.repo),
+            patch.object(posting_guard, "ROOT", self.repo),
+            patch.object(tempfile, "gettempdir", return_value=str(self.temp)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def run_cli(self, *args):
         stdout, stderr = io.StringIO(), io.StringIO()

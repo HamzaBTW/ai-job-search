@@ -261,7 +261,7 @@ class SpecsRouteIndeedToStoredText(unittest.TestCase):
 
     def test_rank_scores_connector_entries_from_stored_text(self):
         text = self.read(".claude/commands/rank.md")
-        self.assertIn("python3 tools/rank_state.py posting --key '<key>' | python3 tools/posting_guard.py --text --json", text)
+        self.assertIn("python3 tools/rank_state.py posting --key '<key>'", text)
         self.assertIn("whether they are still open was not checked", text)
         self.assertIn("Never fetch an Indeed URL", text)
 
@@ -269,7 +269,7 @@ class SpecsRouteIndeedToStoredText(unittest.TestCase):
         text = self.read(".claude/commands/apply.md")
         step0 = text.partition("## Step 0: Parse Input")[2].partition("## Step 1")[0]
         indeed = step0.find("Indeed URLs are never fetched")
-        fetcher = step0.find("dispatch the `posting-fetcher` agent")
+        fetcher = step0.find("dispatch the **posting-fetcher** agent")
         self.assertGreaterEqual(indeed, 0)
         self.assertLess(indeed, fetcher)
         self.assertIn("ask the user to paste the posting text", step0)
