@@ -115,7 +115,7 @@ class ConsumedResults(unittest.TestCase):
         self.postings = self.root / "documents" / "postings"
         for directory in (self.temp, self.postings, self.root / "tools"):
             directory.mkdir(parents=True)
-        for name in ("rank_state.py", "scrape_state.py", "job_key.py"):
+        for name in ("rank_state.py", "scrape_state.py", "job_key.py", "posting_guard.py", "page_decode.py", "source_mix.py"):
             shutil.copyfile(ROOT / "tools" / name, self.root / "tools" / name)
         history = self.root / "job_scraper" / "seen_jobs.json"
         history.parent.mkdir()

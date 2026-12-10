@@ -132,7 +132,7 @@ Also read the most recent existing CV and cover letter files for concrete struct
 - Tailor the opening paragraph to the specific role and company
 - Address to a named person if available in the posting, otherwise "Dear Hiring Manager" (or equivalent in posting language)
 - Keep to approximately one page
-- Any mention of agentic coding or AI tooling must reference **Claude Code** by name
+- Any mention of agentic coding or AI tooling must name only tools documented in the candidate profile (`02-experience.md` / `03-skills.md`)
 
 Write both files to disk. Keep the exact text of both drafts in working memory — you will pass them inline to the reviewer in Step 3 and revise them in Step 4 without re-reading.
 
@@ -395,7 +395,7 @@ Do this before the optional offer below, and before ending the turn for any othe
 1. Run `outcome_state.py draft` once with the evaluated company, role, fit score and document paths. Omit optional flags when their values are unknown.
 
    ```bash
-   python3 tools/outcome_state.py draft --company '<COMPANY>' --role '<ROLE>' --fit-rating '72' --cv-file '<CV>' --cover-file '<COVER>'
+   python3 tools/outcome_state.py draft --company '<COMPANY>' --role '<ROLE>' --fit-rating '72' --cv-file '<CV>' --cover-file '<COVER>' --include-sources
    ```
 
 2. The command creates `job_search_tracker.csv` with this header as needed.
