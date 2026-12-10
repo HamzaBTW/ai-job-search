@@ -26,6 +26,8 @@
       "Bash(python3 tools/fetch_and_gate.py url:*)",
       "Bash(python tools/fetch_and_gate.py file:*)",
       "Bash(python3 tools/fetch_and_gate.py file:*)",
+      "Bash(python tools/outcome_state.py:*)",
+      "Bash(python3 tools/outcome_state.py:*)",
       "Bash(python tools/html_report.py:*)",
       "Bash(python3 tools/html_report.py:*)"
     ],

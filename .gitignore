@@ -91,6 +91,7 @@ documents/interview/**
 
 # Personal job search tracking
 job_search_tracker.csv
+/.outcome-*.tmp
 
 # Gmail sync state (message IDs, subjects - personal data)
 gmail_sync/

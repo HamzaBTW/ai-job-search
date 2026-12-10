@@ -94,10 +94,10 @@ def _inside_temp(path: Path) -> bool:
     return any(resolved.is_relative_to(root) for root in roots)
 
 
-def _readable_input(path: Path) -> bool:
+def _readable_input(path: Path, root: Path) -> bool:
     resolved = path.resolve()
-    folders = [ROOT.resolve() / "documents" / name for name in ("applications", "postings")]
-    return (_inside_temp(path) and not _inside_repo(resolved)) or any(resolved.is_relative_to(f) for f in folders)
+    folders = [root.resolve() / "documents" / name for name in ("applications", "postings")]
+    return (_inside_temp(path) and not _inside_repo(resolved, root)) or any(resolved.is_relative_to(f) for f in folders)
 
 
 def _hardlinked(path: Path) -> bool:
@@ -107,7 +107,7 @@ def _hardlinked(path: Path) -> bool:
         return False
 
 
-def _inside_repo(path: Path) -> bool:
+def _inside_repo(path: Path, root: Path) -> bool:
     """True when `path` would land inside this repository.
 
     Compares by identity, not by string: the nearest existing ancestor of the
@@ -128,7 +128,7 @@ def _inside_repo(path: Path) -> bool:
     # that a resolved-path string comparison does not.
     for ancestor in (probe, *probe.parents):
         try:
-            if os.path.samefile(ancestor, ROOT):
+            if os.path.samefile(ancestor, root):
                 return True
         except OSError:
             return False
@@ -716,13 +716,14 @@ def _read_input(path, mode):
     return data.decode("utf-8", errors="replace")
 
 
-def _path_refusal(infile, out):
-    if infile is not None and not _readable_input(infile):
+def _path_refusal(infile, out, *, root=None):
+    root = ROOT if root is None else root
+    if infile is not None and not _readable_input(infile, root):
         return (
             f"posting_guard: refusing to read {infile}; --in takes a file in the session scratchpad, "
             "the temp directory, /tmp (not on Windows), documents/applications/ or documents/postings/"
         )
-    if out is not None and (_inside_repo(out.resolve()) or _inside_repo(out.parent.resolve())):
+    if out is not None and (_inside_repo(out.resolve(), root) or _inside_repo(out.parent.resolve(), root)):
         return (
             f"posting_guard: refusing to write inside the repo ({out}); the cleaned "
             "posting is untrusted text and belongs in the session scratchpad"
