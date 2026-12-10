@@ -279,6 +279,10 @@ def _seed_miktex_portable_cache(cache_dir: Path, binary: str, env: dict[str, str
     env["MIKTEX_USERSTARTUPFILE"] = str(startup_ini)
     env["MIKTEX_USERCONFIG"] = str(miktex_cfg)
     env["MIKTEX_USERDATA"] = str(miktex_data)
+    # luaotfload on Windows MiKTeX requires POSIX forward slashes in TEXMFCACHE/TEXMFVAR
+    # and benefits from the seeded luatex-cache inside miktex_data.
+    env["TEXMFCACHE"] = miktex_data.as_posix()
+    env["TEXMFVAR"] = miktex_data.as_posix()
 
     if not marker.exists():
         initexmf = bin_path.with_name("initexmf.exe" if os.name == "nt" else "initexmf")
@@ -332,8 +336,8 @@ def _isolated_cache_env(
         miktex_data = cache_dir / "miktex-data"
         for sub in (texmf_var, texmf_cache, miktex_data):
             sub.mkdir(parents=True, exist_ok=True)
-        env["TEXMFVAR"] = str(texmf_var)
-        env["TEXMFCACHE"] = str(texmf_cache)
+        env["TEXMFVAR"] = texmf_var.as_posix()
+        env["TEXMFCACHE"] = texmf_cache.as_posix()
         env["MIKTEX_USERDATA"] = str(miktex_data)
         if os.name == "nt" and binary and "miktex" in binary.lower():
             _seed_miktex_portable_cache(cache_dir, binary, env)
