@@ -22,7 +22,7 @@ class BuildDocSecurityAndContractTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        self.root = Path(tmp.name).resolve()
         (self.root / "cv").mkdir()
         (self.root / "cover_letters").mkdir()
 
