@@ -64,8 +64,8 @@ class OtherFrontDoors(unittest.TestCase):
         targeted = re.search(r"### Targeted mode(.*?)(?=\n## Step 3)", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", targeted)
         self.assertIn("--text", targeted)
-        self.assertIn("${SCRATCHPAD:?", targeted)
-        self.assertNotRegex(targeted, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
+        self.assertIn("documents/postings/_posting.txt", targeted)
+        self.assertNotIn("SCRATCHPAD", targeted)
         # Aggregate mode may WebFetch a tracker row's `source` URL to infer
         # skills; that page is the posting too, and it goes through the same
         # gate before anything is read from it.
@@ -73,7 +73,7 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("WebFetch the row's `source` URL", aggregate)
         self.assertIn("posting_guard", aggregate)
         self.assertIn("--text", aggregate)
-        self.assertIn("${SCRATCHPAD:?", aggregate)
+        self.assertIn("documents/postings/_posting.txt", aggregate)
         self.assertIn("(on Windows, `python`)", aggregate, "Step 2's Windows note sits a section above this command")
         tools = re.search(r"^allowed-tools:\s*(.*)$", text, re.M).group(1)
         for spelling in ("python", "python3"):
@@ -109,12 +109,19 @@ class OtherFrontDoors(unittest.TestCase):
         fallback = re.search(r"2\. \*\*Fallbacks\*\*(.*?)(?=\n3\. )", step1, re.DOTALL).group(1)
         self.assertIn("posting_guard", fallback)
 
-    def test_scratchpad_is_guarded_everywhere_the_gate_writes(self):
+    def test_posting_handoffs_use_a_confined_path(self):
+        for path in (APPLY, REPO / ".claude" / "skills" / "upskill" / "SKILL.md"):
+            with self.subTest(path=path):
+                text = path.read_text(encoding="utf-8")
+                self.assertIn(
+                    "tools/posting_guard.py --in documents/postings/_posting.txt", text
+                )
+                self.assertNotIn("SCRATCHPAD", text)
+
+    def test_remaining_claude_scratchpad_paths_are_guarded(self):
         for path in (
-            APPLY,
             REPO / ".claude" / "agents" / "posting-fetcher.md",
             REPO / ".claude" / "agents" / "posting-scorer.md",
-            REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
             REPO / ".claude" / "commands" / "notion-sync.md",
         ):
             text = path.read_text(encoding="utf-8")
