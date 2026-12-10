@@ -38,15 +38,12 @@ class BuildDocSecurityAndContractTests(unittest.TestCase):
 
     def test_cp1252_piped_stdout_writes_utf8_json(self):
         env = dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUTF8="0")
-        missing = self.root / "cv" / "main_Яндекс_腾讯_Żabka.tex"
         proc = subprocess.run(
             [
                 sys.executable,
                 str(TOOLS / "build_doc.py"),
-                "--root",
-                str(self.root),
                 "--source",
-                str(missing),
+                "cv/main_Яндекс_腾讯_Żabka.tex",
             ],
             env=env,
             capture_output=True,
@@ -88,20 +85,36 @@ class BuildDocSecurityAndContractTests(unittest.TestCase):
             build_doc.resolve_compiler_choice("sh -c evil", "cv", ".tex")
 
     def test_no_arbitrary_command_flag_exists_on_cli(self):
-        proc = subprocess.run(
-            [
-                sys.executable,
-                str(TOOLS / "build_doc.py"),
-                "--source",
-                "cv/main_example.tex",
-                "--cmd",
-                "whoami",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        self.assertNotEqual(proc.returncode, 0)
+        for flag, value in (("--cmd", "whoami"), ("--root", str(self.root))):
+            with self.subTest(flag=flag):
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        str(TOOLS / "build_doc.py"),
+                        "--source",
+                        "cv/main_example.tex",
+                        flag,
+                        value,
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                self.assertNotEqual(proc.returncode, 0)
+
+    def test_render_preview_pngs_handles_mkdtemp_permission_error(self):
+        pdf = self.root / "cv" / "main_acme_role.pdf"
+        pdf.write_bytes(b"%PDF-1.4")
+        fake_bin = "C:\\tools\\pdftoppm.exe" if os.name == "nt" else "/usr/bin/pdftoppm"
+        with (
+            mock.patch.object(build_doc.shutil, "which", return_value=fake_bin),
+            mock.patch.object(
+                build_doc.tempfile, "mkdtemp", side_effect=PermissionError("temp blocked")
+            ),
+        ):
+            result = build_doc.render_preview_pngs(pdf, self.root)
+        self.assertEqual(result["rendered_pngs"], [])
+        self.assertIn("temp blocked", result["render_skipped"])
 
     def test_compile_verify_and_clean_happy_path_with_mocked_compiler(self):
         tex = self.root / "cv" / "main_acme_role.tex"
@@ -179,14 +192,10 @@ class BuildDocSecurityAndContractTests(unittest.TestCase):
         self.assertFalse((self.root / "cv" / "build").exists())
 
         # Verify --clean-dump removes the dumped .txt file cleanly and refuses non-.txt paths.
-        rc = build_doc.main(
-            ["--root", str(self.root), "--clean-dump", "cv/main_acme_role.txt"]
-        )
+        rc = build_doc.main(["--clean-dump", "cv/main_acme_role.txt"], root=self.root)
         self.assertEqual(rc, 0)
         self.assertFalse(dump_txt.exists())
-        rc_refused = build_doc.main(
-            ["--root", str(self.root), "--clean-dump", "cv/main_acme_role.tex"]
-        )
+        rc_refused = build_doc.main(["--clean-dump", "cv/main_acme_role.tex"], root=self.root)
         self.assertEqual(rc_refused, 2)
         self.assertTrue(tex.is_file())
 

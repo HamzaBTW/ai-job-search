@@ -411,9 +411,9 @@ def render_preview_pngs(pdf_path: Path, root: Path) -> dict:
     temp_root = Path(tempfile.gettempdir()).resolve()
     if temp_root.is_relative_to(root.resolve()):
         return {"rendered_pngs": [], "render_skipped": "system temp resolves inside repo"}
-    out_dir = Path(tempfile.mkdtemp(prefix=f"doc-preview-{pdf_path.stem}-", dir=temp_root))
-    prefix = out_dir / "page"
     try:
+        out_dir = Path(tempfile.mkdtemp(prefix=f"doc-preview-{pdf_path.stem}-", dir=temp_root))
+        prefix = out_dir / "page"
         subprocess.run(
             [pdftoppm, "-png", "-r", "144", str(pdf_path), str(prefix)],
             check=True,
@@ -623,23 +623,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="render preview PNG(s) into system temp via pdftoppm when available",
     )
-    parser.add_argument(
-        "--root",
-        type=Path,
-        default=ROOT,
-        help="workspace root (default: repository root)",
-    )
     return parser
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, root: Path = ROOT) -> int:
     _force_utf8_output()
     parser = build_parser()
     args = parser.parse_args(argv)
+    resolved_root = root.resolve()
     if args.clean_dump is not None:
-        root = args.root.resolve()
-        candidate = args.clean_dump if args.clean_dump.is_absolute() else (root / args.clean_dump)
-        reason = verify_pdf.check_dump_target(candidate, root=root)
+        candidate = args.clean_dump if args.clean_dump.is_absolute() else (resolved_root / args.clean_dump)
+        reason = verify_pdf.check_dump_target(candidate, root=resolved_root)
         if reason:
             print(
                 json.dumps(
@@ -654,7 +648,7 @@ def main(argv: list[str] | None = None) -> int:
             removed = True
         print(
             json.dumps(
-                {"ok": True, "cleaned_dump": _rel_posix(candidate, root), "removed": removed},
+                {"ok": True, "cleaned_dump": _rel_posix(candidate, resolved_root), "removed": removed},
                 ensure_ascii=False,
             )
         )
@@ -668,7 +662,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         code, payload = build_document(
             source_arg=args.source,
-            root=args.root,
+            root=resolved_root,
             compiler_choice=args.compiler,
             expected_pages=args.pages,
             min_chars=args.min_chars,
