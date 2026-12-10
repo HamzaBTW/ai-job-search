@@ -65,6 +65,7 @@ class OtherFrontDoors(unittest.TestCase):
         self.assertIn("posting_guard", targeted)
         self.assertIn("--text", targeted)
         self.assertIn("file --in documents/postings/_intake.txt --text --consume", targeted)
+        self.assertNotIn("SCRATCHPAD", targeted)
         # Aggregate mode may WebFetch a tracker row's `source` URL to infer
         # skills; that page is the posting too, and it goes through the same
         # gate before anything is read from it.

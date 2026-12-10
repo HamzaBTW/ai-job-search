@@ -13,6 +13,8 @@ The command also owns the stretch *before* there is an outcome to record: the **
 
 Follow these steps **in order**.
 
+Follow the [cross-runtime capability contract](../../AGENTS.md#cross-runtime-compatibility--capability-contract).
+
 ---
 
 ## Step 0: Parse Input

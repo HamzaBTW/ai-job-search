@@ -44,6 +44,7 @@ import re
 import sys
 import tempfile
 import unicodedata
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from fractions import Fraction
 from pathlib import Path
@@ -79,6 +80,35 @@ UNREACHABLE_MIN_SPAN = timedelta(hours=48)
 FETCH_ERROR_MAX = 200
 RETRY_FIELDS = ("fetch_attempts", "first_unreachable", "last_fetch_error")
 TIMESTAMP = "%Y-%m-%dT%H:%M:%SZ"
+
+
+@contextmanager
+def results_input(path: Path, consume: bool, *protected: Path):
+    """Open a results handoff with optional cleanup after processing."""
+    if not consume:
+        yield path
+        return
+
+    requested = Path(os.path.abspath(path))
+    resolved = path.resolve(strict=True)
+    postings = ROOT / "documents" / "postings"
+    temp = Path(tempfile.gettempdir()).resolve()
+    in_postings = resolved.is_relative_to(postings) and resolved.name != ".gitkeep"
+    in_temp = resolved.is_relative_to(temp) and not resolved.is_relative_to(ROOT)
+    if (
+        requested != resolved
+        or requested.is_symlink()
+        or not (in_postings or in_temp)
+        or not resolved.is_file()
+        or resolved.stat().st_nlink > 1
+        or any(resolved == item.resolve() for item in protected)
+    ):
+        raise ValueError("--consume requires a regular results file in documents/postings/ or system temp")
+
+    try:
+        yield resolved
+    finally:
+        resolved.unlink(missing_ok=True)
 
 
 def load_state(path: Path) -> tuple[dict, dict]:
@@ -681,12 +711,21 @@ def main() -> int:
     sweep.set_defaults(func=cmd_sweep)
 
     app = sub.add_parser("apply", parents=[common], help="write scoring results back and print the ranking")
-    app.add_argument("--results", required=True, help="JSON array from the scoring agents")
+    app.add_argument("--results", type=Path, required=True, help="JSON array from the scoring agents")
+    app.add_argument("--consume", action="store_true", help="delete a confined results file after processing")
     app.add_argument("--dry-run", action="store_true")
     app.set_defaults(func=cmd_apply)
 
     args = ap.parse_args()
-    return args.func(args)
+    if args.func is not cmd_apply:
+        return args.func(args)
+    try:
+        with results_input(args.results, args.consume, args.state, TRACKER) as results:
+            args.results = results
+            return args.func(args)
+    except (OSError, ValueError) as exc:
+        print(f"rank_state: {exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
