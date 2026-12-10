@@ -64,20 +64,18 @@ class OtherFrontDoors(unittest.TestCase):
         targeted = re.search(r"### Targeted mode(.*?)(?=\n## Step 3)", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", targeted)
         self.assertIn("--text", targeted)
-        self.assertIn("${SCRATCHPAD:?", targeted)
-        self.assertNotRegex(targeted, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
+        self.assertIn("file --in documents/postings/_intake.txt --text --consume", targeted)
+        self.assertNotIn("SCRATCHPAD", targeted)
         # Aggregate mode may WebFetch a tracker row's `source` URL to infer
         # skills; that page is the posting too, and it goes through the same
         # gate before anything is read from it.
         aggregate = re.search(r"## Step 3: Pass 1(.*?)### Targeted mode", text, re.DOTALL).group(1)
         self.assertIn("WebFetch the row's `source` URL", aggregate)
         self.assertIn("posting_guard", aggregate)
-        self.assertIn("--text", aggregate)
-        self.assertIn("${SCRATCHPAD:?", aggregate)
-        self.assertIn("(on Windows, `python`)", aggregate, "Step 2's Windows note sits a section above this command")
+        self.assertIn("same file intake", aggregate)
         tools = re.search(r"^allowed-tools:\s*(.*)$", text, re.M).group(1)
         for spelling in ("python", "python3"):
-            self.assertIn(f"Bash({spelling} tools/posting_guard.py:*)", tools,
+            self.assertIn(f"Bash({spelling} tools/fetch_and_gate.py file:*)", tools,
                           "`.claude/settings.json` already allows the gate for the session; "
                           "the scoped grant pre-approves it so the step runs without a "
                           "prompt in an untrusted workspace, like the scraper's job_key.py grant")
@@ -90,7 +88,7 @@ class OtherFrontDoors(unittest.TestCase):
         posting = re.search(r"^3\. \*\*The posting\*\*(.*?)(?=^4\. )", step5, re.DOTALL | re.MULTILINE).group(1)
         self.assertIn("posting_guard", posting)
         self.assertIn("--text", posting)
-        self.assertIn("${SCRATCHPAD:?", posting)
+        self.assertIn("file --in documents/postings/_intake.txt --text --consume", posting)
         self.assertIn("cleaned", posting)
         # Exit 1 is a dead page, not a suspicious one.
         self.assertIn("Posting text could not be read", posting)
@@ -109,18 +107,33 @@ class OtherFrontDoors(unittest.TestCase):
         fallback = re.search(r"2\. \*\*Fallbacks\*\*(.*?)(?=\n3\. )", step1, re.DOTALL).group(1)
         self.assertIn("posting_guard", fallback)
 
-    def test_scratchpad_is_guarded_everywhere_the_gate_writes(self):
-        for path in (
-            APPLY,
-            REPO / ".claude" / "agents" / "posting-fetcher.md",
-            REPO / ".claude" / "agents" / "posting-scorer.md",
+    def test_posting_gate_commands_are_single_cross_shell_invocations(self):
+        paths = [
+            RESEARCH, APPLY, INTERVIEW,
+            *[REPO / ".claude" / "commands" / f"{name}.md"
+              for name in ("rank", "outcome", "notion-sync")],
+            *[REPO / ".claude" / "agents" / f"{name}.md"
+              for name in ("posting-fetcher", "posting-scorer")],
             REPO / ".claude" / "skills" / "upskill" / "SKILL.md",
-            REPO / ".claude" / "commands" / "notion-sync.md",
-        ):
+            REPO / ".claude" / "skills" / "job-application-assistant" / "SKILL.md",
+        ]
+        for path in paths:
             text = path.read_text(encoding="utf-8")
-            with self.subTest(path=path.name):
-                self.assertNotRegex(text, r"\$SCRATCHPAD/", "use ${SCRATCHPAD:?...} so an unset variable fails loudly")
-                self.assertIn("${SCRATCHPAD:?", text)
+            with self.subTest(path=path):
+                self.assertNotRegex(text, r"\$\{?SCRATCHPAD|<<|\bheredoc\b")
+                if path.name != "SKILL.md" or path.parent.name != "job-application-assistant":
+                    self.assertIn("fetch_and_gate.py", text)
+                for command in text.splitlines():
+                    if "python3 tools/fetch_and_gate.py" in command:
+                        self.assertNotIn("|", command)
+
+    def test_read_only_posting_agents_cannot_stage_webfetch_output(self):
+        for name in ("posting-fetcher.md", "posting-scorer.md"):
+            text = (REPO / ".claude" / "agents" / name).read_text(encoding="utf-8")
+            tools = re.search(r"^tools:\s*(.*)$", text, re.M).group(1)
+            with self.subTest(agent=name):
+                for tool in ("Write", "Edit", "WebFetch"):
+                    self.assertNotIn(tool, tools)
 
     def test_fetch_agents_can_discover_installed_portals(self):
         for name in ("posting-fetcher.md", "posting-scorer.md"):
@@ -135,7 +148,7 @@ class TrustBoundaryWiring(unittest.TestCase):
         text = RESEARCH.read_text(encoding="utf-8")
         boundary = re.search(r"## Trust boundary(.*?)(?=\n## )", text, re.DOTALL).group(1)
         self.assertIn("posting_guard", boundary)
-        self.assertIn("framework_version: 1.1.9", text)
+        self.assertRegex(text, r"(?m)^framework_version: \d+\.\d+\.\d+$")
 
 
 class RefusedVerdictWiring(unittest.TestCase):
@@ -168,7 +181,7 @@ class RefusedVerdictWiring(unittest.TestCase):
                 self.assertIn(self.verdict, text)
                 # Exit 2 = the gate did not run; no caller may go on with ungated text.
                 self.assertRegex(text, r"(?i)exit 2 \(?(means )?the gate itself did not run")
-                self.assertRegex(text, r"(?i)never (read|archive)[^.]*ungated text")
+                self.assertRegex(text, r"(?i)never (read|archive|evaluate)[^.]*ungated text")
 
     def test_rank_records_a_refused_fetch_as_unreachable_not_scored(self):
         for path in (REPO / ".claude" / "commands" / "rank.md", REPO / ".claude" / "agents" / "posting-scorer.md"):

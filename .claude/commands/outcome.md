@@ -13,6 +13,8 @@ The command also owns the stretch *before* there is an outcome to record: the **
 
 Follow these steps **in order**.
 
+Follow the [cross-runtime capability contract](../../AGENTS.md#cross-runtime-compatibility--capability-contract).
+
 ---
 
 ## Step 0: Parse Input
@@ -161,42 +163,31 @@ Wait for the user's explicit response before writing anything.
 
 ## Step 3: Archive the Application Materials
 
-Create or update `documents/applications/<company>_<role>/`. All content here is personal data - the folder is already gitignored (`documents/applications/**`), so nothing needs redacting.
+Prepare the archive inputs for the `outcome_state.py record` call in Step 4. This call writes the tracker and archive in the same operation.
 
-1. **`cv_draft<CV_EXT>` and `cover_letter<COVER_EXT>`** - copy (never move) the submitted files, preserving each file's actual source extension. Here `<CV_EXT>` and `<COVER_EXT>` come from the submitted files located below, not from a template that may have changed since submission: `.tex` stays `.tex`, `.typ` stays `.typ`, and the two documents may use different extensions. Never rename a non-TeX source to `.tex`. Locate them via the tracker row's `cv_file`/`cover_letter_file` columns; if those are empty, look for `cv/main_<company>_<role>.*` and `cover_letters/cover_<company>_<role>.*`, deriving `<company>_<role>` by the **Subfolder naming** rule in `documents/README.md`. **Never widen those globs to the company alone** - two roles at one company both match it, and the first hit wins silently. If a `cv_draft.*` or `cover_letter.*` copy already exists in the archive, leave that document untouched even if its extension differs - the archived version is what was actually submitted. If nothing matches (application made outside `/apply`), skip with a note rather than widening the search: a sibling role's CV recorded as what you submitted is worse than no file at all.
-2. **`job_posting.md`** - if it already exists, leave it. For an Indeed URL, never fetch it directly. Retrieve the connector text with `python3 tools/rank_state.py posting --url '<source>'` and gate it with --text, or use the pasted-text fallback below. For other URLs, try WebFetch on the tracker row's `source` URL, retrying a 403 with browser headers per `.claude/skills/job-application-assistant/09-web-research.md`, run the result through `python3 tools/posting_guard.py` (`--html` on a saved page, `--text` otherwise) and save the **cleaned** text plus a `## posting_guard` section with the verdict and finding counts only, exactly as `/apply` Step 6b does. If the URL is dead (postings expire fast - this is exactly why the archive matters), or the gate exits 1 because the page held no posting text (verdict `posting_guard: refused (no text to evaluate)`, or ⚠ when the page held only flagged hidden content, which you show), ask the user to paste the posting, run the paste through `python3 tools/posting_guard.py --text` the same way and archive only its cleaned output with the `## posting_guard` counts (exit 1 on the paste means nothing readable came through: show any ⚠ findings and ask again). If no posting can be obtained either way, write a stub noting the posting is unavailable. On exit 2 (the gate itself did not run), fix the command and rerun it; never archive ungated text. **Never reconstruct a posting from memory.**
-3. **`outcome.md`** - write or update it in exactly the format documented in `documents/README.md`, so `/setup` Path A parses it without special cases:
+1. **`cv_draft<CV_EXT>` and `cover_letter<COVER_EXT>`** are copied from the tracker paths while retaining their actual source extensions. The CLI leaves any earlier source copy in place. If a tracker path is empty, the fallback is `cv/main_<company>_<role>.*` or `cover_letters/cover_<company>_<role>.*`, deriving `<company>_<role>` by the **Subfolder naming** rule in `documents/README.md`. **Never widen those globs to the company alone**. Report missing sources and leave them uncopied.
 
-```markdown
-# Outcome: <Company> — <Role>
+   - **Indeed URLs (in item 2 below):** never fetch an Indeed URL directly; retrieve the stored connector text with `python3 tools/rank_state.py posting --url '<source>'` and gate it through `fetch_and_gate.py file` or ask for pasted text.
 
-**Status:** in_progress | hired | offer_declined | rejected | no_response | interview_only
+2. **`job_posting.md`** must contain the posting from this application. Keep the original archive: if it already exists, leave it in place. Otherwise, WebFetch the source URL and run the text intake in `09-web-research.md` (`python3 tools/fetch_and_gate.py file --in documents/postings/_intake.txt --text --consume --json`) before reading or archiving it. Follow `09-web-research.md` for guarded URL retries (`fetch_and_gate.py url`). When gated intake emits `receipt=<path>`, pass that path with `--posting-receipt`. With an approved posting input file, run the gate and pass its path as `--posting-in`. The CLI saves the cleaned body and finding counts only. For exit 1, `posting_guard: refused (no text to evaluate)` means there is no readable posting. Show any ⚠ findings and ask for the posting text. Exit 2 means the gate itself did not run. Correct the invocation before proceeding and never archive ungated text. If the posting remains unavailable, omit both flags and report that it is missing. Never reconstruct it from memory.
 
-**Date resolved:** YYYY-MM-DD   <- only when resolved; omit while in_progress
-
-## Interview stages reached
-- [x] Phone screen (YYYY-MM-DD)
-- [ ] Technical interview
-- [ ] Case interview
-- [ ] Final round
-- [ ] Offer received
-
-## Notes
-<feedback received, what to do differently, signals about what they valued -
-appended per update with a date, never overwritten>
-```
-
-Update rules: tick stage checkboxes as they are reached (add the date in parentheses), append dated entries to Notes, and only change `Status` from `in_progress` to a final value on resolution. Re-running `/outcome` on the same application is idempotent - it appends new information, never duplicates or rewrites history.
-
-**Thank-you note trigger:** when this step ticks a newly completed interview stage, offer in the same turn: "Want a short thank-you note for the interviewer? A prompt one is standard practice." If accepted, draft it under Step 2b's drafting and logging rules (same voice, same no-new-claims boundary, same `followup_YYYY-MM-DD.md` archive convention). Recording the stage is the trigger - no scanning for recent stages is ever needed.
+3. Pass an optional completed `--stage` (`phone`, `technical`, `case`, `final` or `offer`) and the confirmed date and feedback for `outcome.md`. A stage invitation alone does not tick a completed stage. For the archive-only `interview_only` resolution, use `--status withdrawn --archive-status interview_only`.
 
 ---
 
 ## Step 4: Update the Tracker
 
-Update the matched row's `status` column using the canonical spellings from **Tracker status vocabulary** above (e.g. `drafted` → `applied` → `interview` → `offer` → `hired` / `rejected` / `no_response` / `offer_declined` / `withdrawn`) and append a short dated note to the `notes` column, **containing no commas, double quotes or line breaks**. No writer here emits a quoted tracker field, so a comma in the note shifts `cv_file`, `cover_letter_file` and `source` a column left for `csv.DictReader` (`tools/rank_state.py`) as much as for a naive split, and a line break ends the row - `rejected, no feedback given` is exactly the sentence that corrupts it; write `rejected - no feedback given`. `/gmail-sync` Step 7a applies the same rule to the email subjects it appends. Never restructure the CSV, reorder rows, or touch other rows. The rewrite touches only the `status` and `notes` columns: preserve every other field of the row, parsed or not, so a value the row carries - the `deadline` written by `/apply` Step 6b, or any column added in the future - is never blanked by a status update.
+Run one command for the matched row. Only pass optional flags for information you have confirmed.
 
-**Moving a row off `drafted`:** rows written by `/apply` Step 6b carry the date the documents were drafted, not the date they were sent. Whenever this step advances such a row to any other status - `applied`, or straight to `interview` or `rejected` when the user reports an outcome for something they submitted without recording it - overwrite its `date` column with the actual submission date. The `date` column is read as "applied on" by `/notion-sync` and drives `/html-report`'s applications-over-time chart and this command's own days-quiet count, so leaving the draft date in place would misreport the application.
+> **Windows:** run these tools as `python`, not `python3`. A python.org install ships no `python3`, so that name may reach the Microsoft Store alias (#669).
+
+```bash
+python3 tools/outcome_state.py record --company '<COMPANY>' --role '<ROLE>' --status '<STATUS>' --date '<YYYY-MM-DD>' --note '<CONFIRMED NOTE>'
+```
+
+Use canonical tracker values including `no_response` and `offer_declined`. The command sets `status` and can append a short dated note containing no commas, double quotes or line breaks. It will preserve every other field of the row and all other records. When a submitted application moves off `drafted`, supply `--submitted-on YYYY-MM-DD` to overwrite its `date` column with the actual submission date. If `--status applied` is used without that option, the CLI treats `--date` as the submission date.
+
+Include the posting or stage arguments prepared in Step 3. If `stage_added` is true, offer a short thank-you note in the same turn under Step 2b’s drafting and logging rules. Report when the CLI refuses an ambiguous row and resolve the match before retrying.
 
 ---
 

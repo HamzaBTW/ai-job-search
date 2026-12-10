@@ -22,10 +22,14 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
+# Python -I omits the script directory from the import path.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 from job_key import make_key
 from posting_guard import guard
 from source_mix import missing_details
-from rank_state import STATE, TRACKER, _force_utf8_output, load_state, norm, save_state, tracker_pairs
+from rank_state import (
+    STATE, TRACKER, _force_utf8_output, load_state, norm, results_input, save_state, tracker_pairs,
+)
 
 # Cleaned connector text kept per entry. A full posting is a few thousand
 # characters; the cap only stops a runaway payload from bloating the history.
@@ -239,16 +243,23 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("command", choices=("candidates", "store", "history", "drop"))
     parser.add_argument("--results", type=Path)
+    parser.add_argument("--consume", action="store_true", help="delete a confined results file after processing")
     parser.add_argument("--portal")
     parser.add_argument("--domain")
     parser.add_argument("--keys", help="drop: comma-separated canonical keys of the entries to close")
     args = parser.parse_args()
     args.state, args.tracker = STATE, TRACKER
     try:
-        if args.command not in ("history", "drop") and args.results is None:
+        if args.command in ("history", "drop"):
+            if args.consume:
+                parser.error("--consume is only available for candidates and store")
+            return run(args)
+        if args.results is None:
             parser.error("candidates and store need --results")
-        return run(args)
-    except ValueError as exc:
+        with results_input(args.results, args.consume, args.state, args.tracker) as results:
+            args.results = results
+            return run(args)
+    except (OSError, ValueError) as exc:
         print(f"scrape_state: {exc}", file=sys.stderr)
         return 1
 

@@ -14,13 +14,15 @@ allowed-tools: Read, Write, Edit, Glob, Grep, Bash(bun --version), Bash(python t
 
 ---
 
+Follow the [cross-runtime capability contract](../../../AGENTS.md#cross-runtime-compatibility--capability-contract).
+
 ## How It Works
 
 This skill searches job portals using the **installed portal-search CLIs** in
 `.agents/skills/` (plus WebSearch as a fallback), using queries from your profile.
 AI Job Search ships no portal CLIs: users copy the ones for their market from
 [community-portals](https://github.com/ai-job-search-dev/community-portals) (`/setup` prints the copy prompt) or build one with
-`/add-portal`. With none installed, the whole run uses WebSearch.
+`/add-portal`. With none installed, use WebSearch if available. If neither source is available, report that no live search ran and offer to process real postings supplied by the user.
 It deduplicates against previously seen jobs and the application tracker, and
 presents new matches with a quick fit assessment.
 
@@ -81,7 +83,7 @@ For each **enabled** portal skill:
 4. Cap results to ~20 per call using the portal's limit flag.
 5. Use `--format json` for machine-readable output.
 
-Run all portal CLI calls in parallel where possible using the Agent tool. Collect all `results` arrays — across terms as well as portals — into a single pool for Step 2, keeping each result tagged with its source portal skill (for Step 2 `detail` lookups). A posting that several terms return appears once per term, and Step 2 only skips URLs already in `job_scraper/seen_jobs.json`, so deduplicate the pool by URL before Step 2.
+Run portal CLI calls in parallel where supported. Without Agent, run the calls inline. Collect all `results` arrays — across terms as well as portals — into a single pool for Step 2, keeping each result tagged with its source portal skill (for Step 2 `detail` lookups). A posting that several terms return appears once per term, and Step 2 only skips URLs already in `job_scraper/seen_jobs.json`, so deduplicate the pool by URL before Step 2.
 
 If a CLI tool exits with a non-zero code, log the error message and continue — do not abort the whole search.
 
@@ -100,11 +102,13 @@ Tag each result with portal `indeed` and `source` `connector`. Pool the results 
 
 #### 1c. WebSearch fallback
 
-Use `WebSearch` for:
+When available, use `WebSearch` for:
 - Every query, when no portal is installed (Step 1b found none)
 - Portals listed in `search-queries.md` that do **not** have a corresponding directory under `.agents/skills/`
 - Any portal whose CLI fails at runtime
 - When bun is unavailable (Step 1a failed)
+
+If WebSearch is unavailable, report which searches could not run and continue with real results from the available sources.
 
 Use the site-specific query strings from `search-queries.md` directly as WebSearch queries for these portals.
 
@@ -121,10 +125,10 @@ The fourth source is the employers' own careers pages, so results do not come on
 
 ### Step 2: Fetch & Parse
 
-Before detail fetches, combine the promising search hits into a JSON array in a temporary file outside the repo. Include each hit's source portal and `source` (`cli` or `websearch`), then run:
+Before detail fetches, combine the promising search hits into a JSON array in the gitignored `documents/postings/_scrape_results.json`. Include each hit's source portal and `source` (`cli` or `websearch`), then run:
 
 ```bash
-python3 tools/scrape_state.py candidates --results "<temporary search results.json>"
+python3 tools/scrape_state.py candidates --results documents/postings/_scrape_results.json --consume
 ```
 
 Only fetch details for the returned `selected` hits. The helper checks prior URLs (including legacy-key entries), company+title pairs, the application tracker, and duplicates within this run. This avoids repeat detail requests on every scrape. If `invalid` lists malformed hits, report them as portal data errors and continue with the valid hits; never invent a missing company or URL. Keep the returned hits for Step 4; never paste the history file into the agent context.
@@ -218,13 +222,13 @@ It prints one line: the canonical key for that posting. The key must be a pure f
 }
 ```
 
-Pass each entry object (without the outer `seen` map or key) to the tool; include the search hit's `location` and any other fetched fields already used by the workflow. Then run:
+Write the entry objects as an array to `documents/postings/_scrape_results.json` after Step 2 consumes the first file. Omit the outer `seen` map and keys, and include the search hit's `location` and any other fetched fields already used by the workflow. Then run:
 
 ```bash
-python3 tools/scrape_state.py store --results "<temporary fetched jobs.json>"
+python3 tools/scrape_state.py store --results documents/postings/_scrape_results.json --consume
 ```
 
-The tool rechecks deduplication against the current state and tracker, computes keys, and atomically adds only new entries to `job_scraper/seen_jobs.json`. Use its `added` keys to present only newly stored jobs. It leaves every older entry and its `/rank` fields untouched. Do not read or rewrite the full state file in the conversation.
+Both calls remove the handoff after processing. The store command rechecks deduplication against the current state and tracker, computes keys, and atomically adds only new entries to `job_scraper/seen_jobs.json`. Use its `added` keys to present only newly stored jobs. It leaves every older entry and its `/rank` fields untouched. Do not read or rewrite the full state file in the conversation.
 
 The `portal` field records which CLI skill produced the job (results are already tagged per portal in Step 1b - persist that tag here). Entries written before this field existed lack it; the health check (Step 4.75) attributes those by matching the URL's domain against each portal's base URL, so do not backfill.
 
@@ -372,7 +376,7 @@ If the user decides to apply to any job, the tracker row is written by **job-app
 3. **Focus on configured geographic area.** Skip jobs that require relocation or are clearly outside commute range.
 4. **Only open positions.** Skip postings with expired deadlines or those marked as closed.
 5. **Be efficient with detail fetches.** Don't run `detail` or WebFetch on every search hit — pre-filter by title/snippet, then fetch only promising matches.
-6. **Parallel searches.** Run portal CLI searches in parallel; use WebSearch only for gaps the CLIs don't cover.
+6. **Search coverage.** Use WebSearch, when available, for gaps the CLIs do not cover.
 7. **No automated people lookups.** Referral contacts (Step 4.5) are LinkedIn search links only - never fetch or scrape LinkedIn people-search result pages programmatically.
 8. **Health checks are bounded and honest.** Step 4.75 spends at most one probe, one retry, and (in `health` mode) one detail fetch per portal - a diagnosis, not a crawl. A rate-limit is never evidence of breakage. Health verdicts come only from observed CLI output; a portal that could not be tested is reported as inconclusive, never guessed. The `enabled` toggle is the only thing the health check may edit, and only with confirmation.
 9. **Flag distribution patterns, never accuse.** The mass-posting signal (Step 2.5) describes how a listing is being distributed, not a claim that the employer is a scam. Never name a company as fraudulent or untrustworthy - present the observation and let the user decide.

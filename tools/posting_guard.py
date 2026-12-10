@@ -98,10 +98,10 @@ def _inside_temp(path: Path) -> bool:
     return any(resolved.is_relative_to(root) for root in roots)
 
 
-def _readable_input(path: Path) -> bool:
+def _readable_input(path: Path, root: Path) -> bool:
     resolved = path.resolve()
-    folders = [ROOT.resolve() / "documents" / name for name in ("applications", "postings")]
-    return (_inside_temp(path) and not _inside_repo(resolved)) or any(resolved.is_relative_to(f) for f in folders)
+    folders = [root.resolve() / "documents" / name for name in ("applications", "postings")]
+    return (_inside_temp(path) and not _inside_repo(resolved, root)) or any(resolved.is_relative_to(f) for f in folders)
 
 
 def _hardlinked(path: Path) -> bool:
@@ -111,7 +111,7 @@ def _hardlinked(path: Path) -> bool:
         return False
 
 
-def _inside_repo(path: Path) -> bool:
+def _inside_repo(path: Path, root: Path) -> bool:
     """True when `path` would land inside this repository.
 
     Compares by identity, not by string: the nearest existing ancestor of the
@@ -132,7 +132,7 @@ def _inside_repo(path: Path) -> bool:
     # that a resolved-path string comparison does not.
     for ancestor in (probe, *probe.parents):
         try:
-            if os.path.samefile(ancestor, ROOT):
+            if os.path.samefile(ancestor, root):
                 return True
         except OSError:
             return False
@@ -168,16 +168,25 @@ RGI_TAG_FLAG = re.compile(
 VARIATION = re.compile("[︀-️\U000E0100-\U000E01EF]")
 VARIATION_RUN = re.compile("[︀-️\U000E0100-\U000E01EF]{2,}")
 
+# Inline CSS invisibility thresholds (#785): opacity below 0.1, font-size
+# under 3px/pt or under 0.2em/rem, zero scale in transform or standalone scale,
+# clip-path inset(50% to 100%) for 1-2 values or 100% in any inset position
+# (excluding trailing `round` radii), and off-screen offsets from -900 (px/em/rem)
+# or -100vw/vh. A first inset value of 100% hides the box whatever follows it,
+# up to `)`, `;`, the end of the style or an unclosed `/*` (_style has already
+# removed closed comments, so any `/*` left runs to the end).
 HIDDEN_STYLE = re.compile(
     r"(?:^|;)\s*(?:display\s*:\s*none"
     r"|visibility\s*:\s*(?:hidden|collapse)"
-    r"|opacity\s*:\s*0(?![.\d]*[1-9])"
-    r"|font-size\s*:\s*(?:0(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|[012](?:\.\d+)?px(?![\w.%]))"
-    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*0(?![.\d]*[1-9])"
+    r"|opacity\s*:\s*(?:0+(?:\.0+)?|0*\.0\d*)(?![.\d])"
+    r"|font-size\s*:\s*(?:0+(?:\.0+)?(?:px|pt|em|rem|%)?(?![\d.])|(?:0?\.\d+|[12](?:\.\d+)?)(?:px|pt)(?![\w.%])|0?\.[01]\d*(?:em|rem)(?![\w.%]))"
+    r"|transform\s*:[^;]*\bscale(?:[XYZ]|3d)?\(\s*(?:[^\s,;()][^,;()]*,\s*)?0+(?:\.0+)?(?![.\d])"
+    r"|scale\s*:\s*(?:[^\s;]+\s+)?0+(?:\.0+)?%?(?![.\d])"
     r"|color\s*:\s*transparent"
     r"|clip\s*:\s*rect\(\s*0"
-    r"|clip-path\s*:\s*inset\(\s*(?:100%|(?:5\d|[6-9]\d|100)(?:\.\d+)?%\s*\))"
-    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:99\d+|\d{4,})(?:px|em|rem))",
+    r"|clip-path\s*:\s*inset\(\s*100(?:\.\d+)?%[^;)]*(?:\)|/\*|\Z)"
+    r"|clip-path\s*:\s*inset\(\s*(?:(?:(?!round\b)[^\s;)]+\s+){0,3}100(?:\.0+)?%(?:\s+(?!round\b)[^\s;)]+){0,3}|(?:5\d|[6-9]\d|100)(?:\.\d+)?%(?:\s+(?!round\b)[^\s;)]+)?|(?!round\b)[^\s;)]+\s+(?:5\d|[6-9]\d|100)(?:\.\d+)?%)(?:\s+round\b[^;)]*|\s*)(?:\)|\Z)"
+    r"|(?:(?:margin-)?(?:left|top)|text-indent)\s*:\s*-(?:(?:9\d\d|\d{4,})(?:px|em|rem)|[1-9]\d{2,}(?:vw|vh)))",
     re.I,
 )
 PRESTRIP = re.compile(r"<!DOCTYPE[^>]*>|<\?[^>]*\?>", re.I)
@@ -751,13 +760,14 @@ def _read_input(path, mode):
     return data.decode("utf-8", errors="replace")
 
 
-def _path_refusal(infile, out):
-    if infile is not None and not _readable_input(infile):
+def _path_refusal(infile, out, *, root=None):
+    root = ROOT if root is None else root
+    if infile is not None and not _readable_input(infile, root):
         return (
             f"posting_guard: refusing to read {infile}; --in takes a file in the session scratchpad, "
             "the temp directory, /tmp (not on Windows), documents/applications/ or documents/postings/"
         )
-    if out is not None and (_inside_repo(out.resolve()) or _inside_repo(out.parent.resolve())):
+    if out is not None and (_inside_repo(out.resolve(), root) or _inside_repo(out.parent.resolve(), root)):
         return (
             f"posting_guard: refusing to write inside the repo ({out}); the cleaned "
             "posting is untrusted text and belongs in the session scratchpad"

@@ -247,6 +247,17 @@ class AskDenyRuleTests(GuardRepoFixture):
         self.assertIn("Bash(python tools/posting_guard.py:*)", security_guards.ALLOWED_PERMISSIONS)
         self.assertIn("Bash(python3 tools/posting_guard.py:*)", security_guards.ALLOWED_PERMISSIONS)
 
+    def test_posting_intake_preapproval_excludes_portal_and_unscoped_calls(self):
+        settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        expected = {
+            f"Bash({python} tools/fetch_and_gate.py {kind}:*)"
+            for python in ("python", "python3")
+            for kind in ("url", "file")
+        }
+        for grants in (settings["permissions"]["allow"], security_guards.ALLOWED_PERMISSIONS,
+                       security_guards.ALLOWED_SKILL_TOOLS):
+            self.assertEqual({grant for grant in grants if "fetch_and_gate.py" in grant}, expected)
+
     def test_malformed_ask_or_deny_shape_fails_cleanly(self):
         for permissions, message in [
             ({"allow": [], "deny": "Bash(ssh:*)"}, "permissions.deny must be a list of strings"),

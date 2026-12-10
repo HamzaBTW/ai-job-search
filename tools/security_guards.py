@@ -99,6 +99,11 @@ ALLOWED_PERMISSIONS = {
     "Bash(python3 tools/verify_pdf.py:*)",
     "Bash(python tools/verify_layout.py:*)",
     "Bash(python3 tools/verify_layout.py:*)",
+    # Single-command compile + verify_pdf + verify_layout + intermediate cleanup
+    # (/apply Step 5). Fixed compiler enum only (lualatex, xelatex, typst),
+    # confined to cv/ and cover_letters/.
+    "Bash(python tools/build_doc.py:*)",
+    "Bash(python3 tools/build_doc.py:*)",
     # No bare Bash(pdftotext:*): it writes its output to any path it is given,
     # and tools/verify_pdf.py already wraps it with that path confined.
     # The browser-header retry in 09-web-research.md. fetch_page.py is GET-only
@@ -112,6 +117,14 @@ ALLOWED_PERMISSIONS = {
     # Reads a file or stdin, writes only to an explicit --out, never fetches.
     "Bash(python tools/posting_guard.py:*)",
     "Bash(python3 tools/posting_guard.py:*)",
+    "Bash(python tools/fetch_and_gate.py url:*)",
+    "Bash(python3 tools/fetch_and_gate.py url:*)",
+    "Bash(python tools/fetch_and_gate.py file:*)",
+    "Bash(python3 tools/fetch_and_gate.py file:*)",
+    # /apply and /outcome. Writes the tracker and the application archive
+    # under the workspace, with temp receipts as read-only inputs.
+    "Bash(python tools/outcome_state.py:*)",
+    "Bash(python3 tools/outcome_state.py:*)",
     # /html-report. Reads the tracker and archives, writes one .html file;
     # the script refuses any --out that does not end in .html.
     "Bash(python tools/html_report.py:*)",
@@ -224,6 +237,7 @@ REQUIRED_IGNORE_RULES = [
     # /interview's prep packs land under documents/applications/**, above.
     "documents/interview/**",
     "job_search_tracker.csv",
+    "/.outcome-*.tmp",  # Atomic tracker staging can contain the same personal data.
     "gmail_sync/",
     "reports/",
     "upskill/*.md",
@@ -335,6 +349,10 @@ ALLOWED_SKILL_TOOLS = {
     "Bash(python3 tools/job_key.py:*)",
     "Bash(python tools/posting_guard.py:*)",
     "Bash(python3 tools/posting_guard.py:*)",
+    "Bash(python tools/fetch_and_gate.py url:*)",
+    "Bash(python3 tools/fetch_and_gate.py url:*)",
+    "Bash(python tools/fetch_and_gate.py file:*)",
+    "Bash(python3 tools/fetch_and_gate.py file:*)",
     "Bash(python tools/scrape_state.py:*)",
     "Bash(python3 tools/scrape_state.py:*)",
     "Bash(python tools/source_mix.py:*)",
